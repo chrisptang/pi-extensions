@@ -23,6 +23,7 @@ function snapshot(overrides: Partial<StarshipRuntimeSnapshot> = {}): StarshipRun
 		isStreaming: false,
 		contextUsage: { tokens: 32_000, contextWindow: 512_000, percent: 6.25 },
 		responseSpeed: { ttftSeconds: 1.25, tokensPerSecond: 50 },
+		responseDurationSeconds: 31.25,
 		tokenTotals: {
 			input: 8_000,
 			cacheRead: 270_000,
@@ -44,7 +45,8 @@ function lines(runtime = snapshot(), width = 100) {
 	);
 }
 
-const usage = "ΣIn 288k · ΣOut 4.4k · TTFT 1.25s · 50.0 tok/s · Ctx 32k/512k 6.3% · $0.092";
+const usage =
+	"ΣIn 288k · ΣOut 4.4k · TTFT 1.25s · 50.0 tok/s · Time 00:31 · Ctx 32k/512k 6.3% · $0.092";
 
 test("default aligns workspace and model above a complete, stable usage row", () => {
 	const output = lines();
@@ -236,8 +238,9 @@ test("unknown usage, subscription estimates and tool costs keep their existing m
 				usingSubscription: true,
 				tokenTotals: { ...known.tokenTotals, cost: 1.234, toolCost: 0.058 },
 			}),
+			120,
 		)[1],
-		"ΣIn 288k · ΣOut 4.4k · TTFT 1.25s · 50.0 tok/s · Ctx 32k/512k 6.3% · $1.23 (tools $0.058) estimate",
+		"ΣIn 288k · ΣOut 4.4k · TTFT 1.25s · 50.0 tok/s · Time 00:31 · Ctx 32k/512k 6.3% · $1.23 (tools $0.058) estimate",
 	);
 	assert.equal(
 		lines(
@@ -245,9 +248,10 @@ test("unknown usage, subscription estimates and tool costs keep their existing m
 				tokenTotals: { ...known.tokenTotals, hasUsage: false },
 				contextUsage: undefined,
 				responseSpeed: undefined,
+				responseDurationSeconds: undefined,
 			}),
 		)[1],
-		"ΣIn — · ΣOut — · TTFT — · — tok/s · Ctx —/— — · $—",
+		"ΣIn — · ΣOut — · TTFT — · — tok/s · Time — · Ctx —/— — · $—",
 	);
 	assert.match(
 		lines(
@@ -285,7 +289,7 @@ test("saved quiet layouts keep their theme and sizing without enabling speed", (
 	const previousDocument = BUILT_IN_EXAMPLE.replace("$tokens$speed", "$tokens");
 	const { config, diagnostics } = validateConfigDocument("/previous.toml", previousDocument);
 	assert.deepEqual(diagnostics, []);
-	const previousUsage = usage.replace(" · TTFT 1.25s · 50.0 tok/s", "");
+	const previousUsage = usage.replace(" · TTFT 1.25s · 50.0 tok/s · Time 00:31", "");
 	const roles: Array<{ role: string; text: string }> = [];
 	const runtime = snapshot({ sessionName: "A very long session title for the remaining space" });
 	const rendered = renderStatusline(config, runtime, 80, true, {

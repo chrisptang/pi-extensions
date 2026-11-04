@@ -124,6 +124,32 @@ style = "dimmed"
 	}
 });
 
+test("speed duration uses MM:SS below one hour and H:MM:SS from one hour", () => {
+	const loaded = validateConfigDocument(
+		"/duration.toml",
+		"format = '$speed'\n[speed]\nformat = 'Time $duration'\n",
+	);
+	assert.deepEqual(loaded.diagnostics, []);
+	for (const [responseDurationSeconds, expected] of [
+		[undefined, "Time —"],
+		[0, "Time 00:00"],
+		[0.999, "Time 00:00"],
+		[59.999, "Time 00:59"],
+		[60, "Time 01:00"],
+		[123.456, "Time 02:03"],
+		[1103.86, "Time 18:23"],
+		[1703, "Time 28:23"],
+		[3599.999, "Time 59:59"],
+		[3600, "Time 1:00:00"],
+		[3683, "Time 1:01:23"],
+	] as const) {
+		assert.equal(
+			stripAnsi(renderStatusline(loaded.config, fixture({ responseDurationSeconds })).ansi),
+			expected,
+		);
+	}
+});
+
 test("bundled presets render their promised Pi-native information", () => {
 	const plainById = new Map(
 		STARSHIP_PRESETS.map((preset) => {

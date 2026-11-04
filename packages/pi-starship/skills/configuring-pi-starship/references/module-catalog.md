@@ -907,9 +907,9 @@ Accepted style fields:
 
 ### `speed`
 
-Session response latency and end-to-end output throughput for the current model.
+Session model latency and throughput, plus the latest user-response duration.
 
-- Format variables: `$symbol`, `$ttft`, `$tok_per_sec`.
+- Format variables: `$symbol`, `$ttft`, `$tok_per_sec`, `$duration`.
 - Style variables in `format`: `$style`.
 - Default `format`: `"[TTFT $ttft · $tok_per_sec tok/s ]($style)"`.
 - Default `symbol`: `""`.

@@ -96,6 +96,7 @@ export interface StarshipRuntimeSnapshot {
 		contextWindow?: number | null;
 	};
 	responseSpeed?: { ttftSeconds?: number; tokensPerSecond?: number };
+	responseDurationSeconds?: number;
 	tokenTotals: {
 		input: number;
 		output: number;

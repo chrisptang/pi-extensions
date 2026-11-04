@@ -3,7 +3,7 @@ import { defineModule } from "./types.js";
 
 export const speedModule = defineModule({
 	name: "speed",
-	variables: ["symbol", "ttft", "tok_per_sec"],
+	variables: ["symbol", "ttft", "tok_per_sec", "duration"],
 	defaults: {
 		format: "[TTFT $ttft · $tok_per_sec tok/s ]($style)",
 		symbol: "",
@@ -11,6 +11,7 @@ export const speedModule = defineModule({
 		disabled: false,
 	},
 	values: ({ runtime }) => ({
+		duration: formatDuration(runtime.responseDurationSeconds),
 		ttft:
 			runtime.responseSpeed?.ttftSeconds === undefined
 				? "—"
@@ -21,6 +22,15 @@ export const speedModule = defineModule({
 				: runtime.responseSpeed.tokensPerSecond.toFixed(1),
 	}),
 });
+
+function formatDuration(seconds: number | undefined): string {
+	if (seconds === undefined) return "—";
+	const totalSeconds = Math.floor(seconds);
+	const hours = Math.floor(totalSeconds / 3600);
+	const minutes = String(Math.floor(totalSeconds / 60) % 60).padStart(2, "0");
+	const remainder = String(totalSeconds % 60).padStart(2, "0");
+	return `${hours > 0 ? `${hours}:` : ""}${minutes}:${remainder}`;
+}
 
 export function hasResponseContent(event: MessageUpdateEvent["assistantMessageEvent"]): boolean {
 	switch (event.type) {

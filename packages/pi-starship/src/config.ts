@@ -149,7 +149,7 @@ format = "[ΣIn $total_input · ΣOut $output]($style)"
 style = "dimmed"
 
 [speed]
-format = "[ · TTFT $ttft · $tok_per_sec tok/s]($style)"
+format = "[ · TTFT $ttft · $tok_per_sec tok/s · Time $duration]($style)"
 style = "dimmed"
 
 [context]

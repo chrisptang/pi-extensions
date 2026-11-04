@@ -61,6 +61,9 @@ interface RuntimeState {
 	isStreaming: boolean;
 	uiPrompt?: NonNullable<StarshipRuntimeSnapshot["uiPrompt"]>;
 	thinkingLevel: string;
+	pendingInputAt?: number;
+	responseStartedAt?: number;
+	responseDurationSeconds?: number;
 	responseRequest?: { provider: string; model: string; startedAt: number; ttftCounted?: boolean };
 	responseTotals: {
 		requests: number;
@@ -114,6 +117,11 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 
 	const refresh = () => runtime.requestRender?.();
 	const ownsRuntime = (ctx: ExtensionContext) => sessionOwner === ctx.sessionManager;
+	const resetResponseTiming = () => {
+		runtime.pendingInputAt = undefined;
+		runtime.responseStartedAt = undefined;
+		runtime.responseDurationSeconds = undefined;
+	};
 	const resetResponseStats = () => {
 		runtime.responseRequest = undefined;
 		runtime.responseTotals = { requests: 0, ttftSeconds: 0, outputTokens: 0, durationSeconds: 0 };
@@ -278,6 +286,7 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 
 	const installFooter = (ctx: ExtensionContext) => {
 		resetResponseStats();
+		resetResponseTiming();
 		const generation = ++sessionGeneration;
 		sessionOwner = ctx.sessionManager;
 		previewLoaded = undefined;
@@ -333,6 +342,11 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 				requestRefresh(target, "periodic");
 				tui.requestRender();
 			}, REFRESH_INTERVAL_MS);
+			const responseTimer = setInterval(() => {
+				if (isActiveTarget(target) && runtime.responseStartedAt !== undefined) {
+					tui.requestRender();
+				}
+			}, 1000);
 			let disposed = false;
 
 			return {
@@ -341,8 +355,10 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 					disposed = true;
 					unsubscribe();
 					clearInterval(timer);
+					clearInterval(responseTimer);
 					if (isActiveTarget(target)) {
 						resetResponseStats();
+						resetResponseTiming();
 						activeTarget = undefined;
 						clearDebounce();
 						gitController.stop();
@@ -452,6 +468,7 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		if (sessionOwner !== ctx.sessionManager) return;
 		sessionOwner = undefined;
 		resetResponseStats();
+		resetResponseTiming();
 		previewLoaded = undefined;
 		sessionGeneration += 1;
 		menuController.abort(new DOMException("Starship session shut down", "AbortError"));
@@ -474,6 +491,18 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		ctx.ui.setStatus("starship", undefined);
 	});
 
+	pi.on("input", (event, ctx) => {
+		if (!ownsRuntime(ctx) || runtime.responseStartedAt !== undefined) return;
+		if (!event.streamingBehavior) runtime.pendingInputAt = undefined;
+		runtime.pendingInputAt ??= performance.now();
+	});
+	pi.on("message_start", (event, ctx) => {
+		if (!ownsRuntime(ctx) || event.message.role !== "user") return;
+		// Confirm input reached the agent; handled inputs never start a response timer.
+		runtime.responseStartedAt ??= runtime.pendingInputAt;
+		runtime.pendingInputAt = undefined;
+		refresh();
+	});
 	pi.on("model_select", (_event, ctx) => {
 		if (!ownsRuntime(ctx)) return;
 		resetResponseStats();
@@ -512,7 +541,12 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		refresh();
 	});
 	pi.on("agent_settled", (_event, ctx) => {
-		if (!ownsRuntime(ctx) || !runtime.responseRequest) return;
+		if (!ownsRuntime(ctx)) return;
+		if (runtime.responseStartedAt !== undefined) {
+			runtime.responseDurationSeconds = (performance.now() - runtime.responseStartedAt) / 1000;
+		}
+		runtime.responseStartedAt = undefined;
+		runtime.pendingInputAt = undefined;
 		runtime.responseRequest = undefined;
 		refresh();
 	});
@@ -663,6 +697,10 @@ function runtimeSnapshot(
 		lastCompletedTool: runtime.lastCompletedTool,
 		contextUsage: ctx.getContextUsage() ?? undefined,
 		tokenTotals: summarizeFooterUsage(ctx.sessionManager.getEntries()),
+		responseDurationSeconds:
+			runtime.responseStartedAt === undefined
+				? runtime.responseDurationSeconds
+				: (performance.now() - runtime.responseStartedAt) / 1000,
 		responseSpeed: {
 			ttftSeconds:
 				runtime.responseTotals.requests > 0

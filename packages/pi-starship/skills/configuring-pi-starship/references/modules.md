@@ -22,7 +22,7 @@ Use this authoritative public reference whenever a question or change involves a
 | `activity` | `$symbol`, `$state`, `$tool`, `$count`, `$kind`, `$title`, `$text`, `$live` | Extension UI waits, active tools, streaming, completion, or idle; `$live` hides idle/completed states |
 | `context` | `$symbol`, `$percentage`, `$tokens`, `$window` | Current context tokens, context window, and percentage |
 | `tokens` | `$symbol`, `$input`, `$output`, `$total`, `$total_input` | Session token totals; `$total_input` includes prompt cache reads and writes |
-| `speed` | `$symbol`, `$ttft`, `$tok_per_sec` | Session mean TTFT in seconds and session end-to-end output tokens per second for the current model |
+| `speed` | `$symbol`, `$ttft`, `$tok_per_sec`, `$duration` | Session mean TTFT and output tokens per second for the current model, plus the latest user-response duration |
 | `cache` | `$symbol`, `$rate`, `$session_rate`, `$read`, `$write` | Prompt-cache totals, latest-request rate, and session token-weighted rate |
 | `cost` | `$symbol`, `$cost`, `$tools`, `$subscription` | Reported usage-cost estimate, included tool-cost share, and subscription estimate marker |
 | `time` | `$symbol`, `$time` | Current local time |
@@ -143,7 +143,7 @@ Terraform workspace precedence is `TF_WORKSPACE`, `TF_DATA_DIR/environment`, the
 - Cache `$read` and `$write` are cumulative, and the legacy cache format's `$session_rate` is token-weighted across the session: `cacheRead / (input + cacheRead + cacheWrite) * 100`.
   `$rate` remains the optional latest assistant-request rate with that request's token counts.
   With measured non-cached usage, both rates show `0.0%`; with no usage report, rates show `—`.
-- `speed` aggregates every assistant request for the current session and selected model; it is not a single-response snapshot.
+- `speed` aggregates TTFT and throughput for the current session and selected model; `$duration` instead measures only the latest user response.
   `$ttft` is the session mean of client-observed time from Pi's provider-request hook to the first nonempty text, thinking, or tool-call content event of each request, including redacted thinking when reported; empty block starts, headers, and content-free stream frames do not count.
   It uses a monotonic clock, has two decimals and an `s` suffix, and each new request joins the mean as soon as its first content arrives.
   `$tok_per_sec` divides total output tokens by total request duration across completed requests, with one decimal; it includes TTFT, excludes time between requests such as tool execution, and is not decode-only speed.
@@ -152,6 +152,14 @@ Terraform workspace precedence is `TF_WORKSPACE`, `TF_DATA_DIR/environment`, the
   Requests with missing or invalid output usage or nonpositive durations add no throughput measurement; reported zero output remains `0.0`.
   Unavailable values show `—`; session statistics reset on reload/resume, model or session changes, and tree navigation, and are not reconstructed from history.
   The quiet default includes `$speed`; custom documents and presets must explicitly reference it or `$all`.
+  `$duration` measures monotonic wall time from the first user input until `agent_settled`, shown as `MM:SS` below one hour and `H:MM:SS` from one hour, with fractional seconds discarded.
+  It includes input preparation, every LLM turn, tool execution, retries, automatic compaction, and UI waits; steering and queued follow-up messages do not restart it.
+  The current response’s elapsed time updates every second, including while waiting for provider content or running tools; a new response replaces the previous duration immediately.
+  When Pi fully stops, including cancellation or a terminal error, the display freezes at that response’s total; it is neither accumulated nor averaged. Before the first response it shows `—`.
+  Inputs handled without reaching the agent and runs without a user message do not produce a measurement.
+  Duration resets on reload/resume, session changes, tree navigation, footer disposal, and shutdown, but survives model changes; it is not persisted.
+  The quiet default shows `Time $duration`; legacy module defaults and existing custom formats stay unchanged.
+  To show it in a custom layout, reference `$speed` or `$all` at the root and add `$duration` to `[speed].format`.
 - `cache` remains enabled at module scope but is absent from the quiet built-in metrics row, as is `brand` from the first row.
   Custom root formats remain authoritative: add or remove `$cache` or use `$all` as desired; valid empty files retain the legacy root including cache.
 - Context `$percentage` uses native one-decimal precision.

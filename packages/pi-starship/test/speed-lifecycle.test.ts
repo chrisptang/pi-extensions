@@ -30,11 +30,12 @@ type FooterFactory = (
 async function setup(
 	t: { onTestFinished(callback: () => void | Promise<void>): void },
 	mode: "tui" | "rpc" | "print" | "json" = "tui",
+	document = "format = '$speed'\n",
 ) {
 	const agentDir = mkdtempSync(join(tmpdir(), "pi-starship-speed-"));
 	const previous = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
-	writeFileSync(join(agentDir, "pi-starship.toml"), "format = '$speed'\n");
+	writeFileSync(join(agentDir, "pi-starship.toml"), document);
 	vi.resetModules();
 	const { default: piStarship } = await import("../src/pi-starship.js");
 	let now = 0;
@@ -281,14 +282,203 @@ test("session replacement rejects all late speed events from the previous sessio
 	assert.equal(next.footer, undefined);
 });
 
+const durationDocument = "format = '$speed'\n[speed]\nformat = 'Time $duration'\n";
+const userMessage = { role: "user", content: "hello", timestamp: 0 };
+
+test("duration spans input preparation, tool loops, retries and continuations until settled", async (t) => {
+	const runtime = await setup(t, "tui", durationDocument);
+	const footer = runtime.mount();
+	assert.equal(text(footer), "Time —");
+	await runtime.emit("input", { source: "interactive" });
+	runtime.setTime(2000);
+	await runtime.emit("before_agent_start", { messageType: "user" });
+	await runtime.emit("agent_start");
+	await runtime.emit("message_start", { message: userMessage });
+	assert.equal(text(footer), "Time 00:02");
+	for (let turn = 0; turn < 20; turn += 1) {
+		runtime.setTime(3000 + turn * 1000);
+		await runtime.emit("turn_start");
+		await runtime.emit("before_provider_request");
+		await runtime.emit("message_end", { message: { ...assistant, stopReason: "toolUse" } });
+		await runtime.emit("tool_execution_start", { toolName: "read" });
+		await runtime.emit("tool_execution_end", { toolName: "read" });
+		await runtime.emit("turn_end");
+	}
+	await runtime.emit("agent_end");
+	runtime.setTime(25_000);
+	await runtime.emit("session_before_compact", { reason: "overflow", willRetry: true });
+	await runtime.emit("session_compact", { reason: "overflow", willRetry: true });
+	await runtime.emit("agent_start");
+	await runtime.emit("before_provider_request");
+	runtime.setTime(30_000);
+	await runtime.emit("message_end", { message: assistant });
+	await runtime.emit("agent_end");
+	assert.equal(text(footer), "Time 00:30");
+	const rendersBefore = runtime.renders;
+	runtime.setTime(31_250);
+	await runtime.emit("agent_settled", { aborted: false });
+	assert.ok(runtime.renders > rendersBefore);
+	assert.equal(text(footer), "Time 00:31");
+	runtime.setTime(90_000);
+	assert.equal(text(footer), "Time 00:31");
+
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("agent_start");
+	await runtime.emit("message_start", { message: userMessage });
+	runtime.setTime(91_000);
+	for (const streamingBehavior of ["steer", "followUp"]) {
+		await runtime.emit("input", { source: "interactive", streamingBehavior });
+		await runtime.emit("message_start", { message: userMessage });
+	}
+	await runtime.emit("model_select");
+	assert.equal(text(footer), "Time 00:01");
+	runtime.setTime(94_500);
+	await runtime.emit("agent_settled", { aborted: false });
+	assert.equal(text(footer), "Time 00:04");
+});
+
+test("duration ticks before provider content, freezes when settled, and releases its footer timer", async (t) => {
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+	t.onTestFinished(() => {
+		vi.useRealTimers();
+	});
+	const runtime = await setup(t, "tui", durationDocument);
+	const timersBeforeMount = vi.getTimerCount();
+	const footer = runtime.mount();
+	const rendersBefore = runtime.renders;
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("message_start", { message: userMessage });
+	assert.ok(runtime.renders > rendersBefore);
+	assert.equal(text(footer), "Time 00:00");
+	const rendersAtStart = runtime.renders;
+	runtime.setTime(1000);
+	vi.advanceTimersByTime(1000);
+	assert.ok(runtime.renders > rendersAtStart);
+	assert.equal(text(footer), "Time 00:01");
+	runtime.setTime(2000);
+	vi.advanceTimersByTime(1000);
+	assert.equal(text(footer), "Time 00:02");
+	await runtime.emit("agent_end");
+	runtime.setTime(3000);
+	vi.advanceTimersByTime(1000);
+	assert.equal(text(footer), "Time 00:03");
+	await runtime.emit("agent_settled");
+	const settledRenders = runtime.renders;
+	runtime.setTime(4000);
+	vi.advanceTimersByTime(1000);
+	assert.equal(runtime.renders, settledRenders);
+	assert.equal(text(footer), "Time 00:03");
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("message_start", { message: userMessage });
+	assert.equal(text(footer), "Time 00:00");
+	const next = createMockContext({ mode: "tui", model });
+	await runtime.emit("session_start", {}, next.ctx);
+	const nextFooter = runtime.mount(next);
+	await runtime.emit("input", { source: "interactive" }, next.ctx);
+	await runtime.emit("message_start", { message: userMessage }, next.ctx);
+	const replacementRenders = runtime.renders;
+	runtime.setTime(5000);
+	vi.advanceTimersByTime(1000);
+	assert.equal(runtime.renders, replacementRenders + 1);
+	assert.equal(text(nextFooter), "Time 00:01");
+	footer.dispose();
+	nextFooter.dispose();
+	assert.equal(vi.getTimerCount(), timersBeforeMount);
+	const disposedRenders = runtime.renders;
+	vi.advanceTimersByTime(1000);
+	assert.equal(runtime.renders, disposedRenders);
+	await runtime.emit("session_shutdown", {}, next.ctx);
+});
+
+test("handled inputs do not replace duration; accepted user messages are timed regardless of source", async (t) => {
+	const runtime = await setup(t, "tui", durationDocument);
+	const footer = runtime.mount();
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("message_start", { message: userMessage });
+	runtime.setTime(1000);
+	await runtime.emit("agent_settled");
+	assert.equal(text(footer), "Time 00:01");
+	runtime.setTime(2000);
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("before_agent_start", { messageType: "custom" });
+	await runtime.emit("agent_start");
+	await runtime.emit("message_start", { message: assistant });
+	runtime.setTime(4000);
+	await runtime.emit("agent_settled");
+	assert.equal(text(footer), "Time 00:01");
+	await runtime.emit("input", { source: "extension" });
+	await runtime.emit("message_start", { message: userMessage });
+	runtime.setTime(6500);
+	await runtime.emit("agent_settled");
+	assert.equal(text(footer), "Time 00:02");
+});
+
+test("duration retains the first submission during startup and counts cancellation", async (t) => {
+	const runtime = await setup(t, "tui", durationDocument);
+	const footer = runtime.mount();
+	await runtime.emit("input", { source: "interactive" });
+	runtime.setTime(2000);
+	await runtime.emit("input", { source: "interactive", streamingBehavior: "followUp" });
+	await runtime.emit("agent_start");
+	await runtime.emit("message_start", { message: userMessage });
+	runtime.setTime(3000);
+	await runtime.emit("agent_end");
+	await runtime.emit("agent_settled", { aborted: true });
+	assert.equal(text(footer), "Time 00:03");
+	runtime.setTime(4000);
+	await runtime.emit("agent_settled");
+	assert.equal(text(footer), "Time 00:03");
+});
+
+test("duration resets on navigation, reload, replacement, disposal and shutdown", async (t) => {
+	const runtime = await setup(t, "tui", durationDocument);
+	let footer = runtime.mount();
+	for (const event of ["session_tree", "session_start"]) {
+		await runtime.emit("input", { source: "interactive" });
+		await runtime.emit("message_start", { message: userMessage });
+		runtime.setTime(1000);
+		await runtime.emit("agent_settled");
+		assert.notEqual(text(footer), "Time —");
+		await runtime.emit(event);
+		footer.dispose();
+		footer = runtime.mount();
+		assert.equal(text(footer), "Time —");
+		runtime.setTime(0);
+	}
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("message_start", { message: userMessage });
+	const next = createMockContext({ mode: "tui", model });
+	await runtime.emit("session_start", {}, next.ctx);
+	const nextFooter = runtime.mount(next);
+	footer.dispose();
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("message_start", { message: userMessage });
+	await runtime.emit("agent_settled");
+	assert.equal(text(nextFooter), "Time —");
+	await runtime.emit("input", { source: "interactive" }, next.ctx);
+	await runtime.emit("message_start", { message: userMessage }, next.ctx);
+	nextFooter.dispose();
+	runtime.setTime(1000);
+	await runtime.emit("agent_settled", {}, next.ctx);
+	assert.equal(text(nextFooter), "Time —");
+	await runtime.emit("session_shutdown", {}, next.ctx);
+	await runtime.emit("input", { source: "interactive" }, next.ctx);
+	await runtime.emit("message_start", { message: userMessage }, next.ctx);
+	await runtime.emit("agent_settled", {}, next.ctx);
+	assert.equal(text(nextFooter), "Time —");
+});
+
 for (const mode of ["print", "json", "rpc"] as const) {
 	test(`speed events install no footer or notifications in ${mode} mode`, async (t) => {
 		const runtime = await setup(t, mode);
+		await runtime.emit("input", { source: mode === "rpc" ? "rpc" : "interactive" });
+		await runtime.emit("message_start", { message: userMessage });
 		await runtime.emit("before_provider_request");
 		runtime.setTime(1000);
 		await runtime.content();
 		runtime.setTime(4000);
 		await runtime.emit("message_end", { message: assistant });
+		await runtime.emit("agent_settled");
 		assert.equal(runtime.context.footer, undefined);
 		assert.deepEqual(runtime.context.notifications, []);
 		await runtime.emit("session_shutdown");
