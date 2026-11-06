@@ -32,6 +32,9 @@ test("declared generated entry preserves registration and lifecycle behavior", a
 		assert.ok(mock.events.has("message_update"));
 		assert.ok(mock.events.has("message_end"));
 		assert.ok(mock.events.has("agent_settled"));
+		assert.ok(mock.events.has("session_before_compact"));
+		assert.ok(mock.events.has("session_compact"));
+		assert.ok(mock.events.has("session_compact_failed"));
 
 		const context = createMockContext({ mode: "tui" });
 		await emit(mock.events, "session_start", {}, context.ctx);

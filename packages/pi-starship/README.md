@@ -49,7 +49,8 @@ The first row shows directory, branch, nonempty textual Git status, and live act
 The second shows `ΣIn` inclusive session input, `ΣOut` cumulative output, current-model `TTFT` in seconds and output `tok/s`, latest user-response `Time`, `Ctx` tokens/window and percentage, and reported cost including tool usage, with the session title aligned right when named.
 The title shortens to the space left by usage and hides when no space remains.
 Normal text uses terminal colors and Pi's muted theme role, without bold, rainbow segments, brand, or cache rate; context warnings, Git conflicts, and UI waits use Pi's warning/error theme roles.
-Idle and completed activity stays hidden.
+Idle and completed activity stays hidden; compaction shows `compacting MM:SS` with its own elapsed time.
+See [activity semantics](./skills/configuring-pi-starship/references/modules.md#usage-semantics) for timing and hook-order limitations.
 Run `/starship` to inspect the footer, choose a preset, or customize the configuration.
 
 The bundled configuration skill is manual-only and is not available for automatic model invocation.

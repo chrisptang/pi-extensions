@@ -282,6 +282,143 @@ test("session replacement rejects all late speed events from the previous sessio
 	assert.equal(next.footer, undefined);
 });
 
+test("compaction activity ticks independently of response time and clears on every outcome", async (t) => {
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+	t.onTestFinished(() => {
+		vi.useRealTimers();
+	});
+	const runtime = await setup(
+		t,
+		"tui",
+		"format = '$activity|$speed'\n[activity]\nformat = '$live'\n[speed]\nformat = 'Time $duration'\n",
+	);
+	const timersBeforeMount = vi.getTimerCount();
+	const footer = runtime.mount();
+	await runtime.emit("input", { source: "interactive" });
+	await runtime.emit("message_start", { message: userMessage });
+	runtime.setTime(1000);
+	await runtime.emit("agent_settled");
+	assert.equal(text(footer), "|Time 00:01");
+	let start = 10_000;
+	for (const reason of ["manual", "threshold", "overflow"]) {
+		for (const [event, outcome] of [
+			["session_compact", {}],
+			["session_compact_failed", { aborted: false, errorMessage: "Summary failed" }],
+			["session_compact_failed", { aborted: true }],
+		] as const) {
+			runtime.setTime(start);
+			await runtime.emit("session_before_compact", {
+				reason,
+				willRetry: reason === "overflow",
+				signal: new AbortController().signal,
+			});
+			assert.equal(text(footer), "compacting 00:00|Time 00:01");
+			const renders = runtime.renders;
+			runtime.setTime(start + 84_999);
+			vi.advanceTimersByTime(1000);
+			assert.equal(runtime.renders, renders + 1);
+			assert.equal(text(footer), "compacting 01:24|Time 00:01");
+			await runtime.emit(event, { reason, ...outcome });
+			assert.equal(text(footer), "|Time 00:01");
+			const finishedRenders = runtime.renders;
+			vi.advanceTimersByTime(1000);
+			assert.equal(runtime.renders, finishedRenders);
+			start += 100_000;
+		}
+	}
+	footer.dispose();
+	assert.equal(vi.getTimerCount(), timersBeforeMount);
+});
+
+test("compaction cancellation restores thinking without replacing UI waits or Pi cancellation", async (t) => {
+	const runtime = await setup(t, "tui", "format = '$activity'\n[activity]\nformat = '$live'\n");
+	const footer = runtime.mount();
+	await runtime.emit("agent_start");
+	const operation = new AbortController();
+	const removeListener = vi.spyOn(operation.signal, "removeEventListener");
+	await runtime.emit("session_before_compact", { signal: operation.signal });
+	runtime.setTime(1000);
+	assert.equal(text(footer), "compacting 00:01");
+	await runtime.emit("model_select");
+	assert.equal(text(footer), "compacting 00:01");
+	await runtime.emit("ui_prompt_start", { kind: "confirm", title: "Continue?" });
+	assert.equal(text(footer), "waiting for confirm · Continue?");
+	await runtime.emit("ui_prompt_end");
+	assert.equal(text(footer), "compacting 00:01");
+	operation.abort();
+	assert.equal(text(footer), "thinking");
+	assert.equal(removeListener.mock.calls.length, 1);
+	await runtime.emit("session_compact_failed", { aborted: true });
+	assert.equal(text(footer), "thinking");
+
+	await runtime.emit("session_before_compact", { signal: operation.signal });
+	assert.equal(text(footer), "thinking");
+	const completed = new AbortController();
+	await runtime.emit("session_before_compact", { signal: completed.signal });
+	await runtime.emit("agent_end");
+	assert.equal(text(footer), "compacting 00:00");
+	await runtime.emit("session_compact");
+	assert.equal(text(footer), "");
+	const renders = runtime.renders;
+	completed.abort();
+	assert.equal(runtime.renders, renders);
+});
+
+test("compaction releases abort listeners on navigation, reload, replacement, disposal and shutdown", async (t) => {
+	const runtime = await setup(t, "tui", "format = '$activity'\n[activity]\nformat = '$live'\n");
+	let footer = runtime.mount();
+	for (const event of ["session_tree", "session_start"]) {
+		const operation = new AbortController();
+		const removeListener = vi.spyOn(operation.signal, "removeEventListener");
+		await runtime.emit("session_before_compact", { signal: operation.signal });
+		assert.equal(text(footer), "compacting 00:00");
+		await runtime.emit(event);
+		footer.dispose();
+		footer = runtime.mount();
+		assert.equal(text(footer), "");
+		assert.equal(removeListener.mock.calls.length, 1);
+		const renders = runtime.renders;
+		operation.abort();
+		assert.equal(runtime.renders, renders);
+	}
+
+	const previousOperation = new AbortController();
+	const removePreviousListener = vi.spyOn(previousOperation.signal, "removeEventListener");
+	await runtime.emit("session_before_compact", { signal: previousOperation.signal });
+	const next = createMockContext({ mode: "tui", model });
+	await runtime.emit("session_start", {}, next.ctx);
+	const nextFooter = runtime.mount(next);
+	assert.equal(removePreviousListener.mock.calls.length, 1);
+	const currentOperation = new AbortController();
+	await runtime.emit("session_before_compact", { signal: currentOperation.signal }, next.ctx);
+	footer.dispose();
+	previousOperation.abort();
+	await runtime.emit("session_before_compact", { signal: new AbortController().signal });
+	await runtime.emit("session_compact");
+	await runtime.emit("session_compact_failed", { aborted: true });
+	await runtime.emit("session_shutdown");
+	assert.equal(text(nextFooter), "compacting 00:00");
+
+	const removeCurrentListener = vi.spyOn(currentOperation.signal, "removeEventListener");
+	nextFooter.dispose();
+	nextFooter.dispose();
+	assert.equal(removeCurrentListener.mock.calls.length, 1);
+	await runtime.emit("session_before_compact", { signal: new AbortController().signal }, next.ctx);
+	assert.equal(text(nextFooter), "");
+	const renders = runtime.renders;
+	currentOperation.abort();
+	assert.equal(runtime.renders, renders);
+	await runtime.emit("session_tree", {}, next.ctx);
+	const finalFooter = runtime.mount(next);
+	const finalOperation = new AbortController();
+	const removeFinalListener = vi.spyOn(finalOperation.signal, "removeEventListener");
+	await runtime.emit("session_before_compact", { signal: finalOperation.signal }, next.ctx);
+	await runtime.emit("session_shutdown", {}, next.ctx);
+	assert.equal(removeFinalListener.mock.calls.length, 1);
+	assert.equal(next.footer, undefined);
+	assert.equal(text(finalFooter), "");
+});
+
 const durationDocument = "format = '$speed'\n[speed]\nformat = 'Time $duration'\n";
 const userMessage = { role: "user", content: "hello", timestamp: 0 };
 
@@ -306,7 +443,11 @@ test("duration spans input preparation, tool loops, retries and continuations un
 	}
 	await runtime.emit("agent_end");
 	runtime.setTime(25_000);
-	await runtime.emit("session_before_compact", { reason: "overflow", willRetry: true });
+	await runtime.emit("session_before_compact", {
+		reason: "overflow",
+		willRetry: true,
+		signal: new AbortController().signal,
+	});
 	await runtime.emit("session_compact", { reason: "overflow", willRetry: true });
 	await runtime.emit("agent_start");
 	await runtime.emit("before_provider_request");
@@ -473,6 +614,8 @@ for (const mode of ["print", "json", "rpc"] as const) {
 		const runtime = await setup(t, mode);
 		await runtime.emit("input", { source: mode === "rpc" ? "rpc" : "interactive" });
 		await runtime.emit("message_start", { message: userMessage });
+		await runtime.emit("session_before_compact", { signal: new AbortController().signal });
+		await runtime.emit("session_compact_failed", { aborted: true });
 		await runtime.emit("before_provider_request");
 		runtime.setTime(1000);
 		await runtime.content();

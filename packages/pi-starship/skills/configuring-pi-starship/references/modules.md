@@ -19,7 +19,7 @@ Use this authoritative public reference whenever a question or change involves a
 | `git_state` | `$symbol`, `$state`, `$progress_current`, `$progress_total` | Rebase, merge, revert, cherry-pick, bisect, or mail-apply state |
 | `git_metrics` | `$symbol`, `$added`, `$deleted` | Added/deleted line totals from the working tree diff |
 | `git_status` | `$symbol`, `$all_status`, `$summary`, `$ahead_behind`, `$ahead`, `$behind`, `$diverged`, `$up_to_date`, `$conflicted`, `$stashed`, `$deleted`, `$renamed`, `$modified`, `$typechanged`, `$staged`, `$untracked`, and detailed index/worktree counters | Cached porcelain-v2 counters |
-| `activity` | `$symbol`, `$state`, `$tool`, `$count`, `$kind`, `$title`, `$text`, `$live` | Extension UI waits, active tools, streaming, completion, or idle; `$live` hides idle/completed states |
+| `activity` | `$symbol`, `$state`, `$tool`, `$count`, `$kind`, `$title`, `$text`, `$live` | Extension UI waits, compaction, active tools, streaming, completion, or idle; `$live` hides idle/completed states |
 | `context` | `$symbol`, `$percentage`, `$tokens`, `$window` | Current context tokens, context window, and percentage |
 | `tokens` | `$symbol`, `$input`, `$output`, `$total`, `$total_input` | Session token totals; `$total_input` includes prompt cache reads and writes |
 | `speed` | `$symbol`, `$ttft`, `$tok_per_sec`, `$duration` | Session mean TTFT and output tokens per second for the current model, plus the latest user-response duration |
@@ -131,11 +131,17 @@ Terraform workspace precedence is `TF_WORKSPACE`, `TF_DATA_DIR/environment`, the
 ### Usage semantics
 
 - During a blocking extension UI prompt, `activity` sets `$state` to `waiting`, `$kind` to the prompt kind, and `$title` to the sanitized bounded title or an empty string.
-- Prompt waiting takes precedence without losing the underlying tool, streaming, completed, or idle state, which returns when the prompt closes.
+- Prompt waiting takes precedence without losing the underlying compaction, tool, streaming, completed, or idle state, which returns when the prompt closes.
 - Activity `$live` omits the symbol and shows `running <tool>`, adding `×<count>` for concurrent calls to that tool and `+<other-tool-count>` for other tool names; streaming without active tools shows `thinking`.
   A prompt instead shows `waiting for <kind>` with ` · <title>` when present.
   Idle and completed states render empty, while legacy `$text` still includes the configured symbol and idle/completed text.
   `$live_style` is `yellow` for a UI prompt and the module's `style` otherwise; the quiet default renders prompt waits through Pi's warning theme role.
+- During compaction, `activity` sets `$state` to `compacting`, clears `$tool`, `$kind`, and `$title`, and sets `$count` to `0`.
+  Both `$live` and `$text` show `compacting MM:SS` (`H:MM:SS` from one hour); `$text` retains the configured symbol.
+  The independent monotonic timer updates every second, takes precedence over tools and thinking, and clears on success, failure, or cancellation.
+  Session replacement, reload, tree navigation, footer disposal, and shutdown also clear it.
+  Timing begins when this extension receives `session_before_compact`; earlier handlers run sequentially and may finish custom summarization before this handler runs, so the display can start late or be too brief to see.
+  This is elapsed time, not generation progress: it reports no completion percentage, remaining time, or compaction token speed, and does not change Pi's cancellation controls or the response `Time`, TTFT, and tok/s metrics.
 - `tokens`, `cache`, and `cost` total every usage-bearing session entry, matching Pi's native session totals.
   This includes assistant messages, nested-LLM tool results, compactions, and branch summaries, including abandoned branches retained in the session; user, custom, model-change, thinking-level-change, label, and session-info entries contribute no usage.
 - Tokens `$input`, `$output`, and `$total` retain their legacy meanings: raw input, output, and raw input plus output.

@@ -88,6 +88,7 @@ export interface StarshipRuntimeSnapshot {
 	turnCount: number;
 	activeTools: ReadonlyMap<string, number>;
 	isStreaming: boolean;
+	compactionDurationSeconds?: number;
 	uiPrompt?: { kind: UIPromptKind; title?: string };
 	lastCompletedTool?: string;
 	contextUsage?: {

@@ -23,7 +23,7 @@ export const speedModule = defineModule({
 	}),
 });
 
-function formatDuration(seconds: number | undefined): string {
+export function formatDuration(seconds: number | undefined): string {
 	if (seconds === undefined) return "—";
 	const totalSeconds = Math.floor(seconds);
 	const hours = Math.floor(totalSeconds / 3600);

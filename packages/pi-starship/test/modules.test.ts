@@ -1103,7 +1103,7 @@ test("first-wave workspace modules render documented snapshot variables", () => 
 	assert.equal(rendered.split("|").length, names.length);
 });
 
-test("activity handles UI prompts, tools, thinking, completed, and idle", () => {
+test("activity handles UI prompts, compaction, tools, thinking, completed, and idle", () => {
 	const text = (runtime: Partial<StarshipRuntimeSnapshot>, format = "$text") => {
 		const config = normalizeConfig({}).config;
 		config.format = "$activity";
@@ -1116,6 +1116,14 @@ test("activity handles UI prompts, tools, thinking, completed, and idle", () => 
 		["read", 2],
 		["bash", 1],
 	]);
+	assert.match(
+		text({ compactionDurationSeconds: 84, activeTools, isStreaming: true }),
+		/⚙️ compacting 01:24/u,
+	);
+	assert.equal(
+		text({ compactionDurationSeconds: 0 }, "$state|$tool|$count|$kind|$title|$live"),
+		"compacting||0|||compacting 00:00",
+	);
 	assert.match(text({ activeTools }), /⚙️ read×2\+1/);
 	assert.match(text({ isStreaming: true, lastCompletedTool: undefined }), /thinking/);
 	assert.match(text({ lastCompletedTool: "bash" }), /completed bash/);

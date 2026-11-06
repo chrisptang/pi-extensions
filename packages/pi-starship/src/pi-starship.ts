@@ -59,6 +59,7 @@ function loadStarshipCommands(): Promise<StarshipCommands> {
 interface RuntimeState {
 	activeTools: Map<string, number>;
 	isStreaming: boolean;
+	compactionStartedAt?: number;
 	uiPrompt?: NonNullable<StarshipRuntimeSnapshot["uiPrompt"]>;
 	thinkingLevel: string;
 	pendingInputAt?: number;
@@ -117,6 +118,12 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 
 	const refresh = () => runtime.requestRender?.();
 	const ownsRuntime = (ctx: ExtensionContext) => sessionOwner === ctx.sessionManager;
+	let compactionAbortCleanup: (() => void) | undefined;
+	const resetCompaction = () => {
+		compactionAbortCleanup?.();
+		compactionAbortCleanup = undefined;
+		runtime.compactionStartedAt = undefined;
+	};
 	const resetResponseTiming = () => {
 		runtime.pendingInputAt = undefined;
 		runtime.responseStartedAt = undefined;
@@ -285,6 +292,7 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 	}
 
 	const installFooter = (ctx: ExtensionContext) => {
+		resetCompaction();
 		resetResponseStats();
 		resetResponseTiming();
 		const generation = ++sessionGeneration;
@@ -342,8 +350,11 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 				requestRefresh(target, "periodic");
 				tui.requestRender();
 			}, REFRESH_INTERVAL_MS);
-			const responseTimer = setInterval(() => {
-				if (isActiveTarget(target) && runtime.responseStartedAt !== undefined) {
+			const elapsedTimer = setInterval(() => {
+				if (
+					isActiveTarget(target) &&
+					(runtime.responseStartedAt !== undefined || runtime.compactionStartedAt !== undefined)
+				) {
 					tui.requestRender();
 				}
 			}, 1000);
@@ -355,8 +366,9 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 					disposed = true;
 					unsubscribe();
 					clearInterval(timer);
-					clearInterval(responseTimer);
+					clearInterval(elapsedTimer);
 					if (isActiveTarget(target)) {
+						resetCompaction();
 						resetResponseStats();
 						resetResponseTiming();
 						activeTarget = undefined;
@@ -467,6 +479,7 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 	pi.on("session_shutdown", (_event, ctx) => {
 		if (sessionOwner !== ctx.sessionManager) return;
 		sessionOwner = undefined;
+		resetCompaction();
 		resetResponseStats();
 		resetResponseTiming();
 		previewLoaded = undefined;
@@ -489,6 +502,29 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		runtime.footerWidth = undefined;
 		ctx.ui.setFooter(undefined);
 		ctx.ui.setStatus("starship", undefined);
+	});
+
+	pi.on("session_before_compact", (event, ctx) => {
+		if (!ownsRuntime(ctx) || !activeTarget || event.signal.aborted) return;
+		resetCompaction();
+		runtime.compactionStartedAt = performance.now();
+		const onAbort = () => {
+			resetCompaction();
+			refresh();
+		};
+		event.signal.addEventListener("abort", onAbort, { once: true });
+		compactionAbortCleanup = () => event.signal.removeEventListener("abort", onAbort);
+		refresh();
+	});
+	pi.on("session_compact", (_event, ctx) => {
+		if (!ownsRuntime(ctx)) return;
+		resetCompaction();
+		refresh();
+	});
+	pi.on("session_compact_failed", (_event, ctx) => {
+		if (!ownsRuntime(ctx)) return;
+		resetCompaction();
+		refresh();
 	});
 
 	pi.on("input", (event, ctx) => {
@@ -693,6 +729,10 @@ function runtimeSnapshot(
 		turnCount: userTurnCount(ctx),
 		activeTools: runtime.activeTools,
 		isStreaming: runtime.isStreaming,
+		compactionDurationSeconds:
+			runtime.compactionStartedAt === undefined
+				? undefined
+				: (performance.now() - runtime.compactionStartedAt) / 1000,
 		uiPrompt: runtime.uiPrompt,
 		lastCompletedTool: runtime.lastCompletedTool,
 		contextUsage: ctx.getContextUsage() ?? undefined,

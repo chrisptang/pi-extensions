@@ -161,6 +161,23 @@ test("default only shows ongoing activity, with no dangling separator when idle"
 	);
 });
 
+test("default shows independent compaction elapsed time without changing usage or width bounds", () => {
+	const runtime = snapshot({ isStreaming: true, compactionDurationSeconds: 84.999 });
+	const output = lines(runtime, 120);
+	assert.match(output[0] ?? "", / · compacting 01:24/u);
+	assert.doesNotMatch(output[0] ?? "", /thinking/u);
+	assert.equal(output[1], usage);
+	for (const width of [80, 20, 2, 1, 0]) {
+		const rendered = lines(runtime, width);
+		assert.ok(rendered.every((line) => visibleWidth(line) <= width));
+		if (width > 0) {
+			assert.ok(rendered.join("").replaceAll(/\s/gu, "").includes("compacting01:24"));
+		} else {
+			assert.deepEqual(rendered, []);
+		}
+	}
+});
+
 test("default uses current theme roles for context warnings, conflicts and user waits", () => {
 	const renderedRoles = (runtime: StarshipRuntimeSnapshot) => {
 		const roles: Array<{ role: string; text: string }> = [];

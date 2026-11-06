@@ -1,5 +1,6 @@
 import { sliceByColumn, visibleWidth } from "@earendil-works/pi-tui";
 import { sanitizeTerminalText } from "@narumitw/pi-tui-kit/terminal-text";
+import { formatDuration } from "./speed.js";
 import { defineModule } from "./types.js";
 
 const MAX_UI_PROMPT_TITLE_CODE_POINTS = 256;
@@ -52,6 +53,18 @@ export const activityModule = defineModule({
 				title,
 				text: `${symbol} ${waiting}`,
 				live: waiting,
+			};
+		}
+
+		if (runtime.compactionDurationSeconds !== undefined) {
+			const compacting = `compacting ${formatDuration(runtime.compactionDurationSeconds)}`;
+			return {
+				state: "compacting",
+				tool: "",
+				count: "0",
+				...EMPTY_PROMPT_VALUES,
+				text: `${symbol} ${compacting}`,
+				live: compacting,
 			};
 		}
 
