@@ -30,6 +30,7 @@ test("title requests prioritize the underlying task over vague wording and follo
 		"User (Turn 2): 提交修复并重发 QA 生产流水线。",
 	].join("\n\n");
 	let request: Context | undefined;
+	let maxTokens: number | undefined;
 	const controller = new AbortController();
 	const title = await generateSessionTitle({
 		model: { provider: "anthropic", id: "haiku" } as Model<Api>,
@@ -38,6 +39,7 @@ test("title requests prioritize the underlying task over vague wording and follo
 		completer: {
 			async complete(_model, context, options) {
 				request = context;
+				maxTokens = options?.maxTokens;
 				assert.equal(options?.signal, controller.signal);
 				return { content: [{ type: "text", text: "接入 OPAQUE 无明文登录" }] };
 			},
@@ -45,6 +47,7 @@ test("title requests prioritize the underlying task over vague wording and follo
 	});
 
 	assert.equal(title, "接入 OPAQUE 无明文登录");
+	assert.equal(maxTokens, 512);
 	assert.ok(request);
 	assert.equal(request.systemPrompt, TITLE_SYSTEM_PROMPT);
 	assert.match(request.systemPrompt, /underlying task across the conversation/);

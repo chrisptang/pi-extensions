@@ -97,7 +97,7 @@ export async function generateSessionTitle(
 				],
 			},
 			{
-				maxTokens: 60,
+				maxTokens: 512,
 				signal,
 			},
 		);
