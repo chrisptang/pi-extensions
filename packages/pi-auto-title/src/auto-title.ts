@@ -121,7 +121,13 @@ export default function autoTitle(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("auto-title", {
-		description: "Generate a session title or check auto-title status",
+		description: "Generate a session title, show status, or set a title",
+		getArgumentCompletions: (prefix) => {
+			const items = ["status", "set"]
+				.filter((value) => value.startsWith(prefix))
+				.map((value) => ({ value, label: value }));
+			return items.length > 0 ? items : null;
+		},
 		handler: async (args: string, cmdCtx: ExtensionCommandContext) => {
 			const sub = args.trim();
 			const isTrusted =
@@ -131,7 +137,7 @@ export default function autoTitle(pi: ExtensionAPI): void {
 				isProjectTrusted: isTrusted,
 			});
 
-			if (sub === "generate" || sub === "now") {
+			if (sub === "") {
 				const model = resolveTitleModel({
 					requestedModelOrAlias: settings.model,
 					modelRegistry: cmdCtx.modelRegistry,
@@ -161,22 +167,34 @@ export default function autoTitle(pi: ExtensionAPI): void {
 					return;
 				}
 
-				const title = await generateSessionTitle({
-					model,
-					completer: cmdCtx.modelRegistry,
-					conversationContext: contextText,
-					systemPrompt: loadTitlePrompt(cmdCtx),
-					maxLength: settings.maxTitleLength,
-				});
+				state.inFlightController?.abort();
+				const controller = new AbortController();
+				state.inFlightController = controller;
 
-				if (title) {
-					pi.setSessionName(title);
-					state.named = true;
-					if (cmdCtx.hasUI) {
-						cmdCtx.ui.notify(`Session title set to: "${title}"`, "info");
+				try {
+					const title = await generateSessionTitle({
+						model,
+						completer: cmdCtx.modelRegistry,
+						conversationContext: contextText,
+						systemPrompt: loadTitlePrompt(cmdCtx),
+						maxLength: settings.maxTitleLength,
+						signal: controller.signal,
+					});
+
+					if (controller.signal.aborted) return;
+					if (title) {
+						pi.setSessionName(title);
+						state.named = true;
+						if (cmdCtx.hasUI) {
+							cmdCtx.ui.notify(`Session title set to: "${title}"`, "info");
+						}
+					} else if (cmdCtx.hasUI) {
+						cmdCtx.ui.notify("auto-title: Failed to generate title from model.", "error");
 					}
-				} else if (cmdCtx.hasUI) {
-					cmdCtx.ui.notify("auto-title: Failed to generate title from model.", "error");
+				} finally {
+					if (state.inFlightController === controller) {
+						state.inFlightController = undefined;
+					}
 				}
 				return;
 			}
@@ -184,6 +202,8 @@ export default function autoTitle(pi: ExtensionAPI): void {
 			if (sub.startsWith("set ")) {
 				const customName = sub.slice(4).trim();
 				if (customName) {
+					state.inFlightController?.abort();
+					state.inFlightController = undefined;
 					pi.setSessionName(customName);
 					state.named = true;
 					if (cmdCtx.hasUI) {
@@ -193,7 +213,17 @@ export default function autoTitle(pi: ExtensionAPI): void {
 				return;
 			}
 
-			// Default status view
+			if (sub !== "status") {
+				const usage = "Usage: /auto-title | /auto-title status | /auto-title set <name>";
+				if (!cmdCtx.hasUI) throw new Error(usage);
+				cmdCtx.ui.notify(usage, "error");
+				return;
+			}
+
+			if (!cmdCtx.hasUI) {
+				throw new Error("auto-title: Status is only available in TUI and RPC modes.");
+			}
+
 			const currentName = pi.getSessionName() ?? "(none)";
 			const userTurns = extractCompactTurns(cmdCtx.sessionManager.getEntries()).length;
 			const info = [
@@ -204,8 +234,9 @@ export default function autoTitle(pi: ExtensionAPI): void {
 				`  • Enabled: ${settings.enabled}`,
 				``,
 				`Usage:`,
-				`  /auto-title generate   - Generate a title now from current conversation`,
-				`  /auto-title set <name> - Manually set session title`,
+				`  /auto-title             - Generate a title now`,
+				`  /auto-title status      - Show status`,
+				`  /auto-title set <name>  - Set session title`,
 			].join("\n");
 
 			if (cmdCtx.hasUI) {

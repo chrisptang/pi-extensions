@@ -11,7 +11,7 @@ Pi defaults to un-named sessions that fall back to raw message previews. `pi-aut
 - **Turn 2 Trigger**: Names the session at the first idle settle once the second user turn has happened, avoiding noisy or premature titles from exploratory first prompts.
 - **Model Alias Integration**: Defaults to resolving the `haiku` alias from `~/.pi/agent/model-alias.json`, with robust multi-tier fallback (catalog search, fast models, or current model).
 - **Silent & Non-intrusive**: Executes asynchronously during idle boundaries (`agent_settled`), updating the UI title bar and session list without success toasts.
-- **Manual Intent Respected**: Never overwrites user-specified names set via `--name`, `/name`, or RPC.
+- **Manual Intent Respected**: Background naming never overwrites user-specified names set via `--name`, `/name`, or RPC.
 - **Compact & Prompt-Cache Safe**: Uses the first two user/assistant turns, capped at 500 characters per role per turn with explicit role labels and tool outputs omitted; does not inject synthetic messages into the conversation history.
 - **Custom Title Prompt**: Reads your Markdown system prompt from user or trusted project settings, falling back to the built-in task-focused prompt.
 - **On-demand Regeneration**: Force generate or manually set titles anytime via `/auto-title`.
@@ -87,15 +87,19 @@ Match the user's language and return only the title, without quotes or commentar
 
 The first non-empty readable file wins: trusted project `<workspace>/.pi/system-prompts/auto-title.md`, then user `~/.pi/agent/system-prompts/auto-title.md`, then the built-in prompt. The user path follows Pi's agent directory (`PI_CODING_AGENT_DIR`). Missing or whitespace-only files fall through; read failures also fall through and warn in TUI/RPC modes. Reads do not create or modify files.
 
-Files are reread for each automatic or manual generation, so edits apply without restarting. Already named sessions are not renamed automatically; use `/auto-title generate` to regenerate one. Your file replaces rather than extends the built-in instructions, so include any desired language and output-format rules. Title cleanup and `maxTitleLength` still apply.
+Files are reread for each automatic or manual generation, so edits apply without restarting. Already named sessions are not renamed automatically; use `/auto-title` to regenerate one. Your file replaces rather than extends the built-in instructions, so include any desired language and output-format rules. Title cleanup and `maxTitleLength` still apply.
 
 ## 💬 Commands
 
 | Command | Description |
 | --- | --- |
-| `/auto-title` | Display auto-title status, current session name, and turn count. |
-| `/auto-title generate` | Force generate a session title immediately from current conversation context. |
-| `/auto-title set <name>` | Manually set the session title. |
+| `/auto-title` | Generate a title immediately from the current conversation, replacing any existing title even when automatic naming is disabled. |
+| `/auto-title status` | Display auto-title status, current session name, and turn count without generating a title. |
+| `/auto-title set <name>` | Manually set the session title; names may contain spaces and are trimmed at both ends. |
+
+Generation and `set` work in TUI, RPC, print, and JSON modes; TUI/RPC also receive notifications. `status` requires TUI/RPC and reports an error in print/JSON. Unknown arguments, extra arguments after `status`, and missing names after `set` are rejected with usage instructions (a notification in TUI/RPC, an error in print/JSON). Argument completion offers only `status` and `set`.
+
+The former `/auto-title generate` and `/auto-title now` commands have been removed; use `/auto-title` instead. Use `/auto-title status` for the former no-argument status view. Switching or closing the session, starting another generation, or setting a title with `set` cancels an in-progress title request so its stale result cannot overwrite the title.
 
 ## 🗂️ Package layout
 
