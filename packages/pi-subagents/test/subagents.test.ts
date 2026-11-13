@@ -121,7 +121,7 @@ test("registers six fixed main-agent tools with stable schemas and explicit limi
 		);
 	}
 	assert.equal(tools[0]?.parameters.properties?.background, undefined);
-	assert.deepEqual([...mock.commands.keys()], ["skills", "subagents", "agents"]);
+	assert.deepEqual([...mock.commands.keys()], ["skills", "simplify", "subagents", "agents"]);
 	const handoff = tools[0]?.promptGuidelines?.find((text) =>
 		text.startsWith("For implementation jobs"),
 	);
@@ -836,6 +836,10 @@ test("jobs share the eight-job capacity", async () => {
 
 test("session shutdown waits for child teardown without delivering stale completion", async () => {
 	let aborted = false;
+	let notifyAbort!: () => void;
+	const abortObserved = new Promise<void>((resolve) => {
+		notifyAbort = resolve;
+	});
 	let releaseTeardown!: () => void;
 	const { mock, context } = await setup({
 		runChild: ({ signal }) =>
@@ -844,6 +848,7 @@ test("session shutdown waits for child teardown without delivering stale complet
 					"abort",
 					() => {
 						aborted = true;
+						notifyAbort();
 						releaseTeardown = () => resolve(cancelled());
 					},
 					{ once: true },
@@ -857,7 +862,7 @@ test("session shutdown waits for child teardown without delivering stale complet
 	void shutdown.then(() => {
 		shutdownSettled = true;
 	});
-	await Promise.resolve();
+	await abortObserved;
 	assert.equal(aborted, true);
 	assert.equal(shutdownSettled, false);
 	releaseTeardown();

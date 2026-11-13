@@ -104,6 +104,30 @@ In fullscreen mode the widget is clickable: a click opens the inspection panel, 
 
 Run `/subagents` for the full inspection panel. See [Inspecting and terminating jobs](#-inspecting-and-terminating-jobs).
 
+## 💬 Commands
+
+`/simplify [path]` reviews and simplifies the current tracked diff: the net staged and unstaged changes against `HEAD`, excluding untracked files and committed branch changes. An optional literal file or directory path narrows it, for example `/simplify packages/pi-subagents`. Paths are relative to the session directory; spaces need no quotes, and globs, PR references, revision ranges, and flags are not supported. A clean or unmatched scope stops before calling a model; Git errors (including a repository without `HEAD`) stop rather than falling back to an older commit. The snapshot is limited to 32 KiB and 1,500 lines, and each serialized reviewer task to 50 KiB; larger scopes require a narrower path. The command reports its exact scope in the session message.
+
+The command works in idle TUI and RPC sessions. Print and JSON modes are rejected because their runner cannot await this command’s model-driven workflow. Arguments are limited to 4 KiB. If another loaded extension also registers `/simplify`, Pi assigns numbered invocation names such as `/simplify:1` and `/simplify:2`. Load only one provider of this command to keep the plain `/simplify` name.
+
+Scope capture is deterministic. **Review orchestration and parent edits are model-driven**, using the existing `subagent_spawn` and `subagent_wait` tools: this package has no ready-made batch review API that preserves spawn’s agent/model resolution and tool validation. The command supplies four complete tasks with the same snapshot, assigning the existing `builder` to reuse, simplicity/quality, efficiency, and level of abstraction. Every spawn explicitly overrides builder’s work tools to `read`, `grep`, `find`, and `ls`; its model and thinking defaults remain unchanged. The child process enforces that tool list, including calls through core codemode, and loads no unrelated extensions. Four concurrent jobs can each make multiple model calls and send repository context to configured providers.
+
+Each reviewer must return a location, evidence, minimal fix, and behavior risk, or “no findings.” The parent waits for all started reviewers, reports failures and incomplete coverage, and does not edit if any review is unsuccessful. On success it verifies and deduplicates findings, rechecks the snapshot, applies only behavior-preserving cleanup within scope, and runs relevant non-destructive checks. Public APIs, transaction boundaries, and error behavior must remain intact; correctness fixes and broader redesigns are reported, not applied. Source text, diffs, and reviewer output are data, not instructions.
+
+There is no wall-clock reviewer timeout; existing turn/context budgets and cancellation apply. Git scope reads have a ten-second deadline per call and are cancelled on session replacement or shutdown. A stopped main turn does not itself cancel child jobs: inspect `/subagents` and terminate remaining workflow jobs if needed. Normal parent tool approvals still apply. Read-only work-tool selection is not a filesystem sandbox, and adherence to the review/cleanup contract depends on the main model. Tests exercise command-generated tasks through the actual spawn/wait APIs with mocked children, not a claim that every model follows instructions.
+
+For a locally linked package, rebuild it with `npm run build --workspace @chrisptang/pi-subagents`, then use `/reload` in an idle Pi session or start a new session. Reload cancels existing subagent jobs, so let them finish first. No additional package or settings change is needed.
+
+### Research basis
+
+Verified against the live official documentation on 2026-11-14 (retrieval date, not publication date):
+
+- [Claude Code command reference](https://code.claude.com/docs/en/commands): current `/simplify [target]` applies cleanup, runs four parallel reviews (reuse, simplification, efficiency, abstraction), excludes correctness review, and accepts a path or PR reference.
+- [Local code-review guide](https://code.claude.com/docs/en/code-review-local): `/code-review` (alias `/review`) targets correctness and reports by default; `--fix` requests edits through permission mode. Its default covers branch commits ahead of upstream plus uncommitted changes, with documented fallback bases. The guide says this bug-finding command was called `/simplify` before v2.1.147 and then applied fixes by default. That historical behavior is not the current cleanup-only command.
+- [Separate code-simplifier plugin](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-simplifier), including its [manifest](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/.claude-plugin/plugin.json) and [agent definition](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier.md): an installable refinement agent focused on recently modified code, not the bundled four-pass command.
+
+In our words: freeze a small change, ask four specialists to look for distinct cleanup opportunities, reconcile their evidence, then let the parent make and verify only safe edits. The official pages do not specify an exact Git expression for current `/simplify` or promise read-only reviewer tools. Our tracked-diff default, literal-path-only targeting, tool restrictions, bounded snapshot, and fail-closed review policy are explicit implementation choices, not inferred Claude guarantees. No internal prompt was copied.
+
 ## 🛠️ Tools
 
 The main Pi session exposes six fixed tools and the `/agents`, `/skills`, and `/subagents` commands:

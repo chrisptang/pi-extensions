@@ -171,6 +171,8 @@ test("Pi's Jiti loader loads the generated extension", async () => {
 		assert.deepEqual(loadedMain.errors, []);
 		assert.equal(loadedMain.extensions.length, 1);
 		const main = loadedMain.extensions[0];
+		assert.ok(main?.commands.has("simplify"));
+		assert.ok(!main?.commands.has("subagents-simplify"));
 		assert.ok(main?.handlers.has("session_start"));
 		assert.ok(main?.handlers.has("session_shutdown"));
 		assert.deepEqual([...(main?.messageRenderers.keys() ?? [])], ["pi-subagents-completion"]);
