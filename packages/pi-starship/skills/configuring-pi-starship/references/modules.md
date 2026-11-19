@@ -174,10 +174,10 @@ Terraform workspace precedence is `TF_WORKSPACE`, `TF_DATA_DIR/environment`, the
   Missing context usage renders `—` rather than a measured zero.
   The module name remains `context`, not `context_usage`.
 - Cost is the provider-reported usage estimate and always remains configurable through `[cost]` and `[[cost.display]]`.
-  Subscription-backed OAuth models and `kimi-coding` append `$subscription` as `estimate`; this is not proof of an amount billed under a subscription.
+  Subscription-backed OAuth models and `kimi-coding` append `$subscription` as `est`; this is not proof of an amount billed under a subscription.
   Missing usage renders cost as `—`, while measured zero renders `$0.000`.
   Formatting retains three decimal places below $1 and two from $1.
-  `$cost` includes tool-result costs; `$tools` adds ` (tools $x)` only when that included share is positive, such as for subagent runs.
+  `$cost` includes tool-result costs; `$tools` adds `+x` only when that included share is positive, such as for subagent runs.
   The quiet template keeps cost dimmed regardless of amount; legacy module display thresholds remain unchanged.
 
 ### Directory, Git, and environment contraction

@@ -145,15 +145,15 @@ symbol = ""
 style = "dimmed"
 
 [tokens]
-format = "[ΣIn $total_input · ΣOut $output]($style)"
+format = "[↑$total_input ↓$output]($style)"
 style = "dimmed"
 
 [speed]
-format = "[ · TTFT $ttft · $tok_per_sec tok/s · Time $duration]($style)"
+format = "[ · $ttft $tok_per_sec t/s $duration]($style)"
 style = "dimmed"
 
 [context]
-format = "[ · Ctx $tokens/$window $percentage]($style)"
+format = "[ · $tokens/$window $percentage]($style)"
 symbol = ""
 display = [{ threshold = 0, style = "dimmed", hidden = false }, { threshold = 60, style = "yellow", hidden = false }, { threshold = 80, style = "red", hidden = false }]
 

@@ -46,7 +46,7 @@ Do not enable this with `@narumitw/pi-statusline`: both own Pi's footer, and Pi 
 
 Start Pi with the extension to use the built-in two-line footer without creating a settings file.
 The first row shows directory, branch, nonempty textual Git status, and live activity on the left, with model and thinking level aligned right through fill.
-The second shows `ΣIn` inclusive session input, `ΣOut` cumulative output, current-model `TTFT` in seconds and output `tok/s`, latest user-response `Time`, `Ctx` tokens/window and percentage, and reported cost including tool usage, with the session title aligned right when named.
+The second compactly shows `↑` inclusive session input and `↓` cumulative output, then current-model TTFT in seconds, output `t/s`, and latest user-response time, then context tokens/window and percentage, and reported cost with any tool share as `+x`, with the session title aligned right when named; for example `↑11.2m ↓50k · 11.27s 16.7 t/s 02:00 · 72k/272k 26.3% · $19.69+0.019 est`.
 The title shortens to the space left by usage and hides when no space remains.
 Normal text uses terminal colors and Pi's muted theme role, without bold, rainbow segments, brand, or cache rate; context warnings, Git conflicts, and UI waits use Pi's warning/error theme roles.
 Idle and completed activity stays hidden; compaction shows `compacting MM:SS` with its own elapsed time.
@@ -105,15 +105,15 @@ format = "$model$directory$git_branch"
 style = "bold blue"
 ```
 
-`ΣIn` uses `$total_input` (`input + cacheRead + cacheWrite`); legacy `$input` and `$total` retain their existing meanings.
+`↑` uses `$total_input` (`input + cacheRead + cacheWrite`); legacy `$input` and `$total` retain their existing meanings.
 Missing usage shows `—`, not a measured zero.
 `$speed` aggregates the current model's responses in this session: TTFT is the mean time from each provider request to its first nonempty text, thinking, or tool-call content, and tok/s divides total output tokens by total request duration, including TTFT.
 Unknown values show `—`; model/session changes, reload, and tree navigation reset the session statistics rather than restoring historical timing.
 `Time` counts from the first user message, updates every second while AI is working, and freezes at the total when Pi fully stops.
 Custom layouts can add `$duration` to `[speed].format` and reference `$speed` at the root; see [usage semantics](./skills/configuring-pi-starship/references/modules.md#usage-semantics) for timing and reset behavior.
 Cache metrics remain available through `$cache`, including the token-weighted `$session_rate` and latest assistant-request `$rate`, but are absent from the quiet default.
-Reported cost retains three decimal places below $1 and two from $1; subscription-backed sessions append `estimate`, not a billing statement.
-The cost includes usage that tools report in their results, such as subagent runs, and shows that share as `(tools $x)` when it is positive.
+Reported cost retains three decimal places below $1 and two from $1; subscription-backed sessions append `est` (estimate), not a billing statement.
+The cost includes usage that tools report in their results, such as subagent runs, and shows that share as `+x` when it is positive.
 
 Use `/starship` for interactive configuration, preview, diagnostics, presets, and recovery.
 Manual file edits load at the next `session_start`, including `/reload`.

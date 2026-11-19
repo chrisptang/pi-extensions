@@ -205,19 +205,19 @@ test("preset cursor preview swaps only the in-memory footer and Back restores it
 				onBranchChange: () => () => undefined,
 			},
 		);
-		assert.match(footer.render(80).join("\n"), /ΣIn/u);
+		assert.match(footer.render(80).join("\n"), /↑/u);
 
 		const command = mock.commands.get("starship")?.handler("", context.ctx);
 		await tui.waitForOpen();
 		tui.press("tui.select.down");
 		tui.press("tui.select.confirm");
 		await tui.waitForOpen();
-		assert.doesNotMatch(footer.render(80).join("\n"), /ΣIn/u);
+		assert.doesNotMatch(footer.render(80).join("\n"), /↑/u);
 		assert.equal(existsSync(join(root, "pi-starship.toml")), false);
 
 		tui.press("tui.select.cancel");
 		await tui.waitForOpen();
-		assert.match(footer.render(80).join("\n"), /ΣIn/u);
+		assert.match(footer.render(80).join("\n"), /↑/u);
 		tui.press("ctrl+c");
 		await command;
 		footer.dispose();
@@ -255,12 +255,12 @@ test("session replacement clears an open preset footer preview before returning"
 		tui.press("tui.select.down");
 		tui.press("tui.select.confirm");
 		await tui.waitForOpen();
-		assert.doesNotMatch(oldFooter.render(80).join("\n"), /ΣIn/u);
+		assert.doesNotMatch(oldFooter.render(80).join("\n"), /↑/u);
 
 		const newContext = createMockContext({ mode: "tui", cwd: "/work/replacement" });
 		await emit(mock.events, "session_start", {}, newContext.ctx);
 		await command;
-		assert.match(oldFooter.render(80).join("\n"), /ΣIn/u);
+		assert.match(oldFooter.render(80).join("\n"), /↑/u);
 		assert.equal(existsSync(join(root, "pi-starship.toml")), false);
 		oldFooter.dispose();
 		await emit(mock.events, "session_shutdown", {}, newContext.ctx);

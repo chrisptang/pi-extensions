@@ -194,7 +194,7 @@ test("built-in root renders quiet workspace and metrics rows", () => {
 		/feature/u,
 		/1 conflicted, 4 modified, 3 staged, 5 untracked, 2 ahead, 1 behind/u,
 		/750\/1\.0k 75\.0%/u,
-		/ΣIn 1\.5k · ΣOut 200/u,
+		/↑1\.5k ↓200/u,
 		/\$0\.123/u,
 	]) {
 		assert.match(plain, expected);
@@ -410,7 +410,7 @@ test("cost module shows the tool-reported share only when it is positive", () =>
 			).ansi,
 		);
 
-	assert.equal(render(0.058), "  $0.141 (tools $0.058) ");
+	assert.equal(render(0.058), "  $0.141+0.058 ");
 	assert.equal(render(0), "  $0.141 ");
 	assert.equal(render(), "  $0.141 ");
 });
@@ -437,7 +437,7 @@ test("cache and subscription modules expose session and latest usage semantics",
 
 	assert.match(
 		stripAnsi(renderStatusline(config, runtime).ansi),
-		/Cache 60\.5% \| {2}\$0\.123 estimate /u,
+		/Cache 60\.5% \| {2}\$0\.123 est /u,
 	);
 
 	config.modules.cache.format = "$read/$write/$rate/$session_rate";
@@ -493,7 +493,7 @@ test("cache and subscription modules expose session and latest usage semantics",
 				}),
 			).ansi,
 		),
-		/\$0\.000 estimate/u,
+		/\$0\.000 est/u,
 	);
 });
 

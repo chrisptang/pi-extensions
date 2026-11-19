@@ -24,8 +24,8 @@ export const costModule = defineModule({
 		return {
 			cost: runtime.tokenTotals.hasUsage === false ? "—" : formatCost(runtime.tokenTotals.cost),
 			// `cost` already includes this share; it is shown so subagent spend is visible.
-			tools: toolCost > 0 ? ` (tools $${formatCost(toolCost)})` : "",
-			subscription: runtime.usingSubscription ? " estimate" : "",
+			tools: toolCost > 0 ? `+${formatCost(toolCost)}` : "",
+			subscription: runtime.usingSubscription ? " est" : "",
 		};
 	},
 });

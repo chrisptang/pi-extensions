@@ -45,8 +45,7 @@ function lines(runtime = snapshot(), width = 100) {
 	);
 }
 
-const usage =
-	"ΣIn 288k · ΣOut 4.4k · TTFT 1.25s · 50.0 tok/s · Time 00:31 · Ctx 32k/512k 6.3% · $0.092";
+const usage = "↑288k ↓4.4k · 1.25s 50.0 t/s 00:31 · 32k/512k 6.3% · $0.092";
 
 test("default aligns workspace and model above a complete, stable usage row", () => {
 	const output = lines();
@@ -84,7 +83,7 @@ test("default right-aligns a muted session title beside usage and hides empty ti
 	assert.ok(
 		roles.some(({ role, text }) => role === "muted" && text.includes("Restore footer title")),
 	);
-	assert.ok(roles.some(({ role, text }) => role === "muted" && text.includes("TTFT")));
+	assert.ok(roles.some(({ role, text }) => role === "muted" && text.includes("t/s")));
 	for (const sessionName of [undefined, "", "   "]) {
 		assert.match(lines(snapshot({ sessionName }))[0] ?? "", /^h5-pda \/ feat\/plaintext-login/u);
 		assert.equal(lines(snapshot({ sessionName }))[1], usage);
@@ -201,7 +200,7 @@ test("default uses current theme roles for context warnings, conflicts and user 
 			snapshot({ contextUsage: { tokens: 32_000, contextWindow: 512_000, percent } }),
 		);
 		assert.ok(
-			roles.some((entry) => entry.role === role && entry.text.includes("Ctx")),
+			roles.some((entry) => entry.role === role && entry.text.includes("512k")),
 			`${percent}`,
 		);
 	}
@@ -257,7 +256,7 @@ test("unknown usage, subscription estimates and tool costs keep their existing m
 			}),
 			120,
 		)[1],
-		"ΣIn 288k · ΣOut 4.4k · TTFT 1.25s · 50.0 tok/s · Time 00:31 · Ctx 32k/512k 6.3% · $1.23 (tools $0.058) estimate",
+		"↑288k ↓4.4k · 1.25s 50.0 t/s 00:31 · 32k/512k 6.3% · $1.23+0.058 est",
 	);
 	assert.equal(
 		lines(
@@ -268,7 +267,7 @@ test("unknown usage, subscription estimates and tool costs keep their existing m
 				responseDurationSeconds: undefined,
 			}),
 		)[1],
-		"ΣIn — · ΣOut — · TTFT — · — tok/s · Time — · Ctx —/— — · $—",
+		"↑— ↓— · — — t/s — · —/— — · $—",
 	);
 	assert.match(
 		lines(
@@ -276,7 +275,7 @@ test("unknown usage, subscription estimates and tool costs keep their existing m
 				tokenTotals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, hasUsage: true },
 			}),
 		)[1] ?? "",
-		/^ΣIn 0 · ΣOut 0.*\$0\.000$/u,
+		/^↑0 ↓0.*\$0\.000$/u,
 	);
 });
 
@@ -306,7 +305,7 @@ test("saved quiet layouts keep their theme and sizing without enabling speed", (
 	const previousDocument = BUILT_IN_EXAMPLE.replace("$tokens$speed", "$tokens");
 	const { config, diagnostics } = validateConfigDocument("/previous.toml", previousDocument);
 	assert.deepEqual(diagnostics, []);
-	const previousUsage = usage.replace(" · TTFT 1.25s · 50.0 tok/s · Time 00:31", "");
+	const previousUsage = usage.replace(" · 1.25s 50.0 t/s 00:31", "");
 	const roles: Array<{ role: string; text: string }> = [];
 	const runtime = snapshot({ sessionName: "A very long session title for the remaining space" });
 	const rendered = renderStatusline(config, runtime, 80, true, {
@@ -319,8 +318,8 @@ test("saved quiet layouts keep their theme and sizing without enabling speed", (
 	assert.equal(output.length, 2);
 	assert.ok(output[1]?.startsWith(previousUsage));
 	assert.match(output[1] ?? "", /…/u);
-	assert.doesNotMatch(output.join("\n"), /TTFT|tok\/s|agy\//u);
-	assert.ok(roles.some(({ role, text }) => role === "muted" && text.includes("ΣIn")));
+	assert.doesNotMatch(output.join("\n"), /t\/s|agy\//u);
+	assert.ok(roles.some(({ role, text }) => role === "muted" && text.includes("↑")));
 	assert.ok(output.every((line) => visibleWidth(line) <= 80));
 });
 
