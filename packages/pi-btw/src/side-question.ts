@@ -1,8 +1,8 @@
 import type {
 	Api,
 	AssistantMessage,
+	AssistantMessageEventStream,
 	Context,
-	Message,
 	Model,
 	ProviderHeaders,
 	SimpleStreamOptions,
@@ -27,90 +27,96 @@ export interface SideQuestionAuth {
 	env?: Record<string, string>;
 }
 
-export type CompleteSimpleFunction = <TApi extends Api>(
+export type StreamSimpleFunction = <TApi extends Api>(
 	model: Model<TApi>,
 	context: Context,
 	options?: SimpleStreamOptions,
-) => Promise<AssistantMessage>;
+) => AssistantMessageEventStream;
 
-export type SideThreadTurn =
-	| {
-			kind: "answered";
-			question: string;
-			answer: string;
-			response: AssistantMessage;
-	  }
-	| {
-			kind: "error";
-			question: string;
-			answer: string;
-	  };
-
-export interface SideThread {
-	conversationContext: string;
-	turns: SideThreadTurn[];
-}
-
-export function createSideThread(conversationContext: string): SideThread {
-	return { conversationContext, turns: [] };
-}
-
-export function buildSideThreadMessages(thread: SideThread, question: string): Message[] {
-	const answeredTurns = thread.turns.filter(
-		(turn): turn is Extract<SideThreadTurn, { kind: "answered" }> => turn.kind === "answered",
-	);
-	const messages: Message[] = [];
-
-	if (answeredTurns.length === 0) {
-		messages.push(createUserMessage(buildUserPrompt(question, thread.conversationContext)));
-		return messages;
-	}
-
-	const [first, ...rest] = answeredTurns;
-	messages.push(
-		createUserMessage(buildUserPrompt(first.question, thread.conversationContext)),
-		first.response,
-	);
-	for (const turn of rest) {
-		messages.push(createUserMessage(buildFollowUpPrompt(turn.question)), turn.response);
-	}
-	messages.push(createUserMessage(buildFollowUpPrompt(question)));
-	return messages;
-}
-
-export interface CompleteSideThreadTurnOptions {
-	thread: SideThread;
+export interface StreamSideQuestionOptions {
 	model: Model<Api>;
 	question: string;
+	conversationContext: string;
 	thinkingLevel: BtwThinkingLevel;
 	auth: SideQuestionAuth;
 	signal?: AbortSignal;
-	completeSimple: CompleteSimpleFunction;
+	streamSimple: StreamSimpleFunction;
 	sessionId?: string;
+	onText?: (text: string) => void;
+	onThinking?: () => void;
 }
 
-export type CompleteSideThreadTurnResult =
+export type StreamSideQuestionResult =
 	| { kind: "answered"; response: AssistantMessage; answer: string }
 	| { kind: "aborted" }
 	| { kind: "error"; message: string };
 
-export async function completeSideThreadTurn({
-	thread,
+export async function streamSideQuestion({
 	model,
 	question,
+	conversationContext,
 	thinkingLevel,
 	auth,
 	signal,
-	completeSimple,
+	streamSimple,
 	sessionId,
-}: CompleteSideThreadTurnOptions): Promise<CompleteSideThreadTurnResult> {
+	onText,
+	onThinking,
+}: StreamSideQuestionOptions): Promise<StreamSideQuestionResult> {
 	if (signal?.aborted) return { kind: "aborted" };
 	try {
-		const response = await completeSimple(
+		const stream = streamSimple(
 			model,
-			{ systemPrompt: SYSTEM_PROMPT, messages: buildSideThreadMessages(thread, question) },
+			{
+				systemPrompt: SYSTEM_PROMPT,
+				messages: [createUserMessage(buildUserPrompt(question, conversationContext))],
+			},
 			buildStreamOptions(auth, { thinkingLevel, signal, model, sessionId }),
 		);
+
+		const textBlocks = new Map<number, string>();
+		let streamedText = "";
+		let emittedThinking = false;
+		const emitCurrentText = () => {
+			const nextText = [...textBlocks.entries()]
+				.sort(([a], [b]) => a - b)
+				.map(([, text]) => text)
+				.join("\n")
+				.trim();
+			if (nextText && nextText !== streamedText) {
+				streamedText = nextText;
+				onText?.(streamedText);
+			}
+		};
+		for await (const event of stream) {
+			if (signal?.aborted) return { kind: "aborted" };
+			if (event.type === "thinking_start" || event.type === "thinking_delta") {
+				if (!emittedThinking && !streamedText) {
+					emittedThinking = true;
+					onThinking?.();
+				}
+				continue;
+			}
+			if (event.type === "text_start") {
+				textBlocks.set(event.contentIndex, "");
+				continue;
+			}
+			if (event.type === "text_delta") {
+				textBlocks.set(
+					event.contentIndex,
+					(textBlocks.get(event.contentIndex) ?? "") + event.delta,
+				);
+				emitCurrentText();
+				continue;
+			}
+			if (event.type === "text_end") {
+				textBlocks.set(event.contentIndex, event.content);
+				emitCurrentText();
+			}
+		}
+
+		if (signal?.aborted) return { kind: "aborted" };
+		const response = await stream.result();
 		if (signal?.aborted || response?.stopReason === "aborted") return { kind: "aborted" };
 		if (!isAssistantMessage(response)) {
 			return { kind: "error", message: "The side model returned a malformed response." };
@@ -123,43 +129,11 @@ export async function completeSideThreadTurn({
 		}
 
 		const answer = extractAssistantText(response) || "No response received.";
-		thread.turns.push({ kind: "answered", question, answer, response });
 		return { kind: "answered", response, answer };
 	} catch (error: unknown) {
 		if (signal?.aborted) return { kind: "aborted" };
 		return { kind: "error", message: formatError(error) };
 	}
-}
-
-export interface CompleteSideQuestionOptions {
-	model: Model<Api>;
-	question: string;
-	conversationContext: string;
-	thinkingLevel: BtwThinkingLevel;
-	auth: SideQuestionAuth;
-	signal?: AbortSignal;
-	completeSimple: CompleteSimpleFunction;
-	sessionId?: string;
-}
-
-export async function completeSideQuestion({
-	model,
-	question,
-	conversationContext,
-	thinkingLevel,
-	auth,
-	signal,
-	completeSimple,
-	sessionId,
-}: CompleteSideQuestionOptions): Promise<AssistantMessage> {
-	return completeSimple(
-		model,
-		{
-			systemPrompt: SYSTEM_PROMPT,
-			messages: [createUserMessage(buildUserPrompt(question, conversationContext))],
-		},
-		buildStreamOptions(auth, { thinkingLevel, signal, model, sessionId }),
-	);
 }
 
 export function extractAssistantText(response: AssistantMessage): string {
@@ -197,16 +171,6 @@ export function buildUserPrompt(question: string, conversationContext: string): 
 		"<conversation_context>",
 		conversationContext || "No prior conversation context was available.",
 		"</conversation_context>",
-	].join("\n");
-}
-
-export function buildFollowUpPrompt(question: string): string {
-	return [
-		"Continue the same side conversation.",
-		"",
-		"<side_question>",
-		question,
-		"</side_question>",
 	].join("\n");
 }
 
@@ -259,7 +223,7 @@ function mergeSessionHeaders(
 	return { ...sessionHeaders, ...authHeaders };
 }
 
-interface BuildSideThreadStreamOptions {
+interface BuildSideQuestionStreamOptions {
 	thinkingLevel: BtwThinkingLevel;
 	signal?: AbortSignal;
 	model?: Pick<Model<Api>, "provider" | "baseUrl">;
@@ -268,7 +232,7 @@ interface BuildSideThreadStreamOptions {
 
 function buildStreamOptions(
 	auth: SideQuestionAuth,
-	{ thinkingLevel, signal, model, sessionId }: BuildSideThreadStreamOptions,
+	{ thinkingLevel, signal, model, sessionId }: BuildSideQuestionStreamOptions,
 ): SimpleStreamOptions {
 	const sessionHeaders = model ? getOpencodeSessionHeaders(model, sessionId) : undefined;
 	const options: SimpleStreamOptions = {

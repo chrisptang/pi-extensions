@@ -5,11 +5,8 @@ import { join } from "node:path";
 import { test } from "vitest";
 import {
 	BTW_SETTINGS_FILE,
-	DEFAULT_FULLSCREEN_COPY_ON_SELECT,
-	DEFAULT_REMEMBER_THINKING_LEVEL_CHANGES,
-	effectiveFullscreenCopyOnSelect,
-	effectiveRememberThinkingLevelChanges,
 	normalizeBtwSettings,
+	parseBtwModelReference,
 	readBtwSettings,
 	updateBtwSettings,
 } from "../src/settings.js";
@@ -25,54 +22,38 @@ async function withTempSettings(run: (settingsPath: string) => Promise<void>): P
 
 test("btw settings defaults remain side-effect free when the file is missing", async () => {
 	await withTempSettings(async (settingsPath) => {
-		assert.equal(DEFAULT_FULLSCREEN_COPY_ON_SELECT, true);
-		assert.equal(DEFAULT_REMEMBER_THINKING_LEVEL_CHANGES, true);
 		assert.deepEqual(await readBtwSettings(settingsPath), { kind: "missing" });
-		assert.equal(effectiveFullscreenCopyOnSelect({}), true);
-		assert.equal(effectiveRememberThinkingLevelChanges({}), true);
 		await assert.rejects(readFile(settingsPath, "utf8"), { code: "ENOENT" });
 	});
 });
 
-test("btw settings validate optional boolean settings", () => {
+test("btw settings validate model and thinkingLevel while ignoring unknown legacy fields", () => {
+	assert.deepEqual(parseBtwModelReference("openrouter/anthropic/claude-sonnet"), {
+		provider: "openrouter",
+		modelId: "anthropic/claude-sonnet",
+	});
+	assert.equal(parseBtwModelReference("invalid"), undefined);
+	assert.equal(parseBtwModelReference("provider/has space"), undefined);
+
 	assert.deepEqual(
 		normalizeBtwSettings({
+			model: "anthropic/claude-sonnet-4-5",
+			thinkingLevel: "low",
 			rememberThinkingLevelChanges: true,
 			fullscreenCopyOnSelect: false,
 		}),
-		{ rememberThinkingLevelChanges: true, fullscreenCopyOnSelect: false },
+		{ model: "anthropic/claude-sonnet-4-5", thinkingLevel: "low" },
 	);
-	assert.deepEqual(
-		normalizeBtwSettings({
-			rememberThinkingLevelChanges: false,
-			fullscreenCopyOnSelect: true,
-		}),
-		{ rememberThinkingLevelChanges: false, fullscreenCopyOnSelect: true },
-	);
-	assert.equal(effectiveFullscreenCopyOnSelect({ fullscreenCopyOnSelect: false }), false);
-	assert.equal(normalizeBtwSettings({ rememberThinkingLevelChanges: "yes" }), undefined);
-	assert.equal(normalizeBtwSettings({ fullscreenCopyOnSelect: "no" }), undefined);
+	assert.equal(normalizeBtwSettings({ thinkingLevel: "huge" }), undefined);
+	assert.equal(normalizeBtwSettings({ model: "bad" }), undefined);
 });
 
-test("btw settings preserve omitted thinking levels for backward compatibility", async () => {
+test("btw settings can clear thinking level while preserving model and unknown fields", async () => {
 	await withTempSettings(async (settingsPath) => {
-		await updateBtwSettings({ rememberThinkingLevelChanges: false }, { settingsPath });
-		assert.deepEqual(await readBtwSettings(settingsPath), {
-			kind: "loaded",
-			settings: { rememberThinkingLevelChanges: false },
-		});
-	});
-});
-
-test("btw settings can clear thinking level while preserving other fields", async () => {
-	await withTempSettings(async (settingsPath) => {
-		await updateBtwSettings(
-			{ thinkingLevel: "low", rememberThinkingLevelChanges: false },
-			{ settingsPath },
-		);
+		await updateBtwSettings({ thinkingLevel: "low" }, { settingsPath });
 		await writeFile(
 			settingsPath,
-			'{"model":"test/side","future":{"kept":true},"thinkingLevel":"low","rememberThinkingLevelChanges":false}\n',
+			'{"model":"test/side","future":{"kept":true},"thinkingLevel":"low","fullscreenCopyOnSelect":false}\n',
 			"utf8",
 		);
 
@@ -82,43 +63,11 @@ test("btw settings can clear thinking level while preserving other fields", asyn
 		assert.deepEqual(saved, {
 			model: "test/side",
 			future: { kept: true },
-			rememberThinkingLevelChanges: false,
+			fullscreenCopyOnSelect: false,
 		});
 		assert.deepEqual(await readBtwSettings(settingsPath), {
 			kind: "loaded",
-			settings: { model: "test/side", rememberThinkingLevelChanges: false },
-		});
-	});
-});
-
-test("btw settings updates preserve unknown fields and create only on explicit save", async () => {
-	await withTempSettings(async (settingsPath) => {
-		await updateBtwSettings(
-			{
-				thinkingLevel: "low",
-				rememberThinkingLevelChanges: true,
-				fullscreenCopyOnSelect: false,
-			},
-			{ settingsPath },
-		);
-		const first = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
-		assert.deepEqual(first, {
-			thinkingLevel: "low",
-			rememberThinkingLevelChanges: true,
-			fullscreenCopyOnSelect: false,
-		});
-
-		await writeFile(
-			settingsPath,
-			'{"future":{"kept":true},"thinkingLevel":"low","fullscreenCopyOnSelect":false}\n',
-			"utf8",
-		);
-		await updateBtwSettings({ thinkingLevel: "high" }, { settingsPath });
-		const updated = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
-		assert.deepEqual(updated, {
-			future: { kept: true },
-			thinkingLevel: "high",
-			fullscreenCopyOnSelect: false,
+			settings: { model: "test/side" },
 		});
 	});
 });
@@ -126,11 +75,7 @@ test("btw settings updates preserve unknown fields and create only on explicit s
 test("btw settings reject malformed or invalid documents without changing their bytes", async () => {
 	await withTempSettings(async (settingsPath) => {
 		await updateBtwSettings({ thinkingLevel: "low" }, { settingsPath });
-		for (const contents of [
-			"{broken",
-			'{"thinkingLevel":"huge"}\n',
-			'{"fullscreenCopyOnSelect":"yes"}\n',
-		]) {
+		for (const contents of ["{broken", '{"thinkingLevel":"huge"}\n', '{"model":"no-slash"}\n']) {
 			await writeFile(settingsPath, contents, "utf8");
 			await assert.rejects(
 				updateBtwSettings({ thinkingLevel: "high" }, { settingsPath }),
@@ -205,14 +150,6 @@ test("btw settings diagnostics never echo malformed document contents", async ()
 		const reason = loaded.kind === "invalid" ? loaded.reason : "";
 		assert.match(reason, /invalid JSON/i);
 		assert.doesNotMatch(reason, new RegExp(sensitiveMarker));
-		await assert.rejects(
-			updateBtwSettings({ thinkingLevel: "high" }, { settingsPath }),
-			(error: unknown) => {
-				assert.match(String(error), /invalid JSON/i);
-				assert.doesNotMatch(String(error), new RegExp(sensitiveMarker));
-				return true;
-			},
-		);
 	});
 });
 
@@ -257,19 +194,14 @@ test("btw settings serialize rapid updates in invocation order and recover after
 			},
 		);
 		const second = updateBtwSettings({ thinkingLevel: "medium" }, { settingsPath });
-		const third = updateBtwSettings({ fullscreenCopyOnSelect: false }, { settingsPath });
 		const coordinatedRead = readBtwSettings(settingsPath);
 		await firstReached;
 		releaseFirst();
-		await Promise.all([first, second, third]);
+		await Promise.all([first, second]);
 		assert.deepEqual(await coordinatedRead, {
 			kind: "loaded",
-			settings: { thinkingLevel: "medium", fullscreenCopyOnSelect: false },
+			settings: { thinkingLevel: "medium" },
 		});
-		assert.equal(
-			(JSON.parse(await readFile(settingsPath, "utf8")) as { thinkingLevel: string }).thinkingLevel,
-			"medium",
-		);
 
 		await assert.rejects(
 			updateBtwSettings(

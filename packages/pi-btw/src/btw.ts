@@ -6,56 +6,28 @@ import {
 	normalizeContext,
 	type ProviderHeaders,
 } from "@earendil-works/pi-ai";
-import {
-	BorderedLoader,
-	type ExtensionAPI,
-	type ExtensionCommandContext,
+import type {
+	ExtensionAPI,
+	ExtensionCommandContext,
+	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import type { MenuContext, RunMenuResult } from "@narumitw/pi-tui-kit";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 import {
-	type BtwBringToMainSegment,
-	type BtwBringToMainSummary,
-	BtwTextRangeSelector,
-	type BtwTextRangeSelectorState,
-	buildQuickBringToMainSegments,
-	estimateBringToMainTokens,
-	formatBtwBringToMain,
-	getAnsweredTurns,
-	summarizeBringToMain,
-} from "./bring-to-main.js";
-import { type RunBtwFullscreen, runBtwFullscreen } from "./fullscreen-ui.js";
-import { pickMainEntry } from "./main-tree-picker.js";
-import {
-	type BtwCommandMenuResult,
-	type BtwResumeThreadSummary,
-	runBtwMenuPreservingEditor,
-	showBtwCommandMenu,
-	showBtwCustomPreservingEditor,
-} from "./menu.js";
-import {
-	type BtwSettings,
-	effectiveFullscreenCopyOnSelect,
-	effectiveRememberThinkingLevelChanges,
-	parseBtwModelReference,
-	readBtwSettings,
-	updateBtwSettings,
-} from "./settings.js";
+	BTW_WIDGET_KEY,
+	BtwInlineCardComponent,
+	type BtwInlineCardOptions,
+	createBtwInputHandler,
+} from "./inline-widget.js";
+import { type BtwCommandMenuResult, showBtwCommandMenu } from "./menu.js";
+import { type BtwSettings, parseBtwModelReference, readBtwSettings } from "./settings.js";
 import {
 	BTW_THINKING_LEVELS,
 	type BtwThinkingLevel,
-	type CompleteSimpleFunction,
-	completeSideThreadTurn,
-	createSideThread,
 	type SideQuestionAuth,
-	type SideThread,
-} from "./side-thread.js";
+	type StreamSimpleFunction,
+	streamSideQuestion,
+} from "./side-question.js";
 import { sanitizeSingleLine } from "./text.js";
-import {
-	BtwAnsweringView,
-	type BtwThinkingControl,
-	BtwTranscriptPager,
-	type TranscriptPagerAction,
-} from "./transcript-pager.js";
 
 export {
 	BTW_SETTINGS_FILE,
@@ -69,16 +41,11 @@ export {
 	BTW_THINKING_LEVELS,
 	type BtwThinkingLevel,
 	buildUserPrompt,
-	completeSideQuestion,
-} from "./side-thread.js";
-export { sanitizeSingleLine } from "./text.js";
+	streamSideQuestion,
+} from "./side-question.js";
+export { sanitizeMultiline, sanitizeSingleLine } from "./text.js";
 
 const MAX_CONTEXT_CHARS = 40_000;
-
-interface LoadBtwThinkingLevelOptions {
-	settingsPath?: string;
-	warn?: (message: string) => void;
-}
 
 type BtwModelRegistry = Pick<
 	ExtensionCommandContext["modelRegistry"],
@@ -87,13 +54,13 @@ type BtwModelRegistry = Pick<
 
 type BtwProviderRegistry = Pick<ExtensionCommandContext["modelRegistry"], "getProvider">;
 
-export function createModelRegistryCompleteSimple(
+export function createModelRegistryStreamSimple(
 	modelRegistry: BtwProviderRegistry,
-): CompleteSimpleFunction {
-	return async (model, context, options) => {
+): StreamSimpleFunction {
+	return (model, context, options) => {
 		const provider = modelRegistry.getProvider(model.provider);
 		if (!provider) throw new Error(`No provider registered for model provider: ${model.provider}`);
-		return provider.streamSimple(model, normalizeContext(context), options).result();
+		return provider.streamSimple(model, normalizeContext(context), options);
 	};
 }
 
@@ -107,15 +74,6 @@ interface ResolveBtwModelOptions {
 export interface ResolvedBtwModel {
 	model: Model<Api>;
 	auth: SideQuestionAuth;
-}
-
-export interface BtwThreadState {
-	id: string;
-	title?: string;
-	thread: SideThread;
-	thinkingLevel: BtwThinkingLevel;
-	createdAt: number;
-	updatedAt: number;
 }
 
 export async function resolveBtwModel({
@@ -183,6 +141,11 @@ function providerHeadersHaveValue(headers: ProviderHeaders | undefined): boolean
 	return headers !== undefined && Object.values(headers).some((value) => value !== null);
 }
 
+interface LoadBtwThinkingLevelOptions {
+	settingsPath?: string;
+	warn?: (message: string) => void;
+}
+
 export async function loadBtwThinkingLevel(
 	currentThinkingLevel: BtwThinkingLevel,
 	options: LoadBtwThinkingLevelOptions = {},
@@ -195,14 +158,306 @@ export async function loadBtwThinkingLevel(
 
 	options.warn?.(
 		sanitizeSingleLine(
-			`pi-btw settings ignored: ${settings.reason}; expected optional model "provider/model-id", omitted thinkingLevel for Same as main thread or thinkingLevel "${BTW_THINKING_LEVELS.join('" | "')}", boolean rememberThinkingLevelChanges, and boolean fullscreenCopyOnSelect. Using current Pi thinking level.`,
+			`pi-btw settings ignored: ${settings.reason}; expected optional model "provider/model-id" and omitted thinkingLevel for Same as main thread or thinkingLevel "${BTW_THINKING_LEVELS.join('" | "')}". Using current Pi thinking level.`,
 		),
 	);
 	return currentThinkingLevel;
 }
 
-function formatError(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+export interface BtwExtensionDependencies {
+	showCommandMenu?: (
+		pi: ExtensionAPI,
+		ctx: ExtensionCommandContext,
+		hasActiveCard: boolean,
+	) => Promise<BtwCommandMenuResult>;
+	loadSettings?: (ctx: ExtensionCommandContext) => Promise<BtwSettings>;
+	resolveModel?: (
+		settings: BtwSettings,
+		ctx: ExtensionCommandContext,
+		warn: (message: string) => void,
+	) => Promise<ResolvedBtwModel | undefined>;
+	streamQuestion?: typeof streamSideQuestion;
+	widgetOptions?: BtwInlineCardOptions;
+	onTaskCreated?: (task: Promise<void>) => void;
+}
+
+interface ActiveBtwState {
+	generation: number;
+	controller: AbortController;
+	card: BtwInlineCardComponent | undefined;
+	tui: TUI | undefined;
+	initialFocused: Component | null | undefined;
+	unsubscribeInput: (() => void) | undefined;
+	clearWidget: () => void;
+}
+
+export default function btw(pi: ExtensionAPI, dependencies: BtwExtensionDependencies = {}) {
+	const showCommandMenu = dependencies.showCommandMenu ?? showCommandMenuForBtw;
+	const loadSettings = dependencies.loadSettings ?? loadSettingsForCommand;
+	const resolveModel =
+		dependencies.resolveModel ??
+		((settings, ctx, warn) =>
+			resolveBtwModel({
+				settings,
+				currentModel: ctx.model,
+				modelRegistry: ctx.modelRegistry,
+				warn,
+			}));
+	const streamQuestion = dependencies.streamQuestion ?? streamSideQuestion;
+
+	let generation = 0;
+	let active: ActiveBtwState | undefined;
+
+	const clearActive = (fallbackCtx?: ExtensionContext) => {
+		generation += 1;
+		const current = active;
+		active = undefined;
+		if (!current) {
+			if (fallbackCtx?.mode === "tui") {
+				try {
+					fallbackCtx.ui.setWidget(BTW_WIDGET_KEY, undefined);
+				} catch {
+					// Ignore stale context cleanup errors.
+				}
+			}
+			return;
+		}
+		current.controller.abort();
+		try {
+			current.unsubscribeInput?.();
+		} catch {
+			// Ignore listener cleanup errors during teardown.
+		}
+		try {
+			current.card?.dispose();
+		} catch {
+			// Ignore component disposal errors during teardown.
+		}
+		current.clearWidget();
+	};
+
+	const launchQuestion = (question: string, ctx: ExtensionCommandContext): void => {
+		clearActive();
+		generation += 1;
+		const myGeneration = generation;
+		const controller = new AbortController();
+		const conversationContext = buildConversationContext(ctx.sessionManager.getBranch());
+		const sessionId = readBtwSessionId(ctx);
+
+		const state: ActiveBtwState = {
+			generation: myGeneration,
+			controller,
+			card: undefined,
+			tui: undefined,
+			initialFocused: undefined,
+			unsubscribeInput: undefined,
+			clearWidget: () => {
+				try {
+					ctx.ui.setWidget(BTW_WIDGET_KEY, undefined);
+				} catch {
+					// A replaced session owns a different UI and must not throw on stale cleanup.
+				}
+			},
+		};
+		active = state;
+
+		ctx.ui.setWidget(
+			BTW_WIDGET_KEY,
+			(tui, theme) => {
+				const card = new BtwInlineCardComponent(
+					tui,
+					theme,
+					{
+						question,
+						status: "loading",
+						loadingLabel: "Resolving model…",
+						answer: "",
+					},
+					dependencies.widgetOptions,
+				);
+				state.tui = tui;
+				state.card = card;
+				state.initialFocused = !tui.hasOverlay() ? readFocusedComponent(tui) : undefined;
+				return {
+					render: (width) => card.render(width),
+					invalidate: () => card.invalidate(),
+					dispose: () => {
+						card.dispose();
+						if (active === state) {
+							clearActive();
+						}
+					},
+				};
+			},
+			{ placement: "aboveEditor" },
+		);
+
+		if (typeof ctx.ui.onTerminalInput === "function") {
+			state.unsubscribeInput = ctx.ui.onTerminalInput(
+				createBtwInputHandler({
+					getCard: () => (active === state ? state.card : undefined),
+					getEditorText: () => ctx.ui.getEditorText(),
+					isOverlayOpen: () => state.tui?.hasOverlay?.() ?? false,
+					isExpectedFocus: () => {
+						if (!state.tui || state.initialFocused === undefined || state.initialFocused === null) {
+							return true;
+						}
+						const currentFocus = readFocusedComponent(state.tui);
+						return currentFocus === undefined || currentFocus === state.initialFocused;
+					},
+					onCancel: () => {
+						if (active === state) clearActive();
+					},
+					onDismiss: () => {
+						if (active === state) clearActive();
+					},
+				}),
+			);
+		}
+
+		const isCurrent = () =>
+			active === state && generation === myGeneration && !controller.signal.aborted;
+
+		const task = (async () => {
+			try {
+				const settings = await loadSettings(ctx);
+				if (!isCurrent()) return;
+
+				const selected = await resolveModel(settings, ctx, (message) => {
+					if (isCurrent()) notifySafely(ctx, message, "warning");
+				});
+				if (!isCurrent()) return;
+				if (!selected) {
+					state.card?.update({
+						status: "error",
+						error: "No available model for /btw.",
+					});
+					return;
+				}
+
+				const thinkingLevel = clampThinkingLevel(
+					selected.model,
+					settings.thinkingLevel ?? pi.getThinkingLevel(),
+				);
+				state.card?.update({
+					status: "loading",
+					loadingLabel: "Answering…",
+				});
+
+				const result = await streamQuestion({
+					model: selected.model,
+					question,
+					conversationContext,
+					thinkingLevel,
+					auth: selected.auth,
+					signal: controller.signal,
+					streamSimple: createModelRegistryStreamSimple(ctx.modelRegistry),
+					sessionId,
+					onThinking: () => {
+						if (!isCurrent()) return;
+						state.card?.update({ status: "loading", loadingLabel: "Thinking…" });
+					},
+					onText: (text) => {
+						if (!isCurrent()) return;
+						state.card?.update({ status: "streaming", answer: text });
+					},
+				});
+				if (!isCurrent()) return;
+
+				if (result.kind === "aborted") {
+					clearActive();
+					return;
+				}
+				if (result.kind === "error") {
+					state.card?.update({ status: "error", error: result.message });
+					return;
+				}
+				state.card?.update({ status: "done", answer: result.answer });
+			} catch (error: unknown) {
+				if (!isCurrent()) return;
+				state.card?.update({ status: "error", error: formatError(error) });
+			}
+		})();
+
+		dependencies.onTaskCreated?.(task);
+	};
+
+	pi.on("session_start", (_event, ctx) => {
+		clearActive(ctx);
+	});
+
+	pi.on("session_shutdown", (_event, ctx) => {
+		clearActive(ctx);
+	});
+
+	pi.registerCommand("btw", {
+		description: "Ask a quick side question in an inline card without changing the main chat",
+		handler: async (args, ctx) => {
+			const question = args.trim();
+			if (ctx.mode !== "tui") {
+				ctx.ui.notify("/btw requires interactive TUI mode", "error");
+				return;
+			}
+
+			if (question) {
+				launchQuestion(question, ctx);
+				return;
+			}
+
+			const choice = await showCommandMenu(pi, ctx, active !== undefined);
+			if (choice === "closed") return;
+			if (choice === "dismiss") {
+				clearActive(ctx);
+				return;
+			}
+
+			const prompted = await ctx.ui.input("Ask a quick side question (/btw)", "Question…");
+			const nextQuestion = prompted?.trim();
+			if (!nextQuestion) return;
+			launchQuestion(nextQuestion, ctx);
+		},
+	});
+}
+
+async function showCommandMenuForBtw(
+	pi: ExtensionAPI,
+	ctx: ExtensionCommandContext,
+	hasActiveCard: boolean,
+): Promise<BtwCommandMenuResult> {
+	const currentModel = ctx.model;
+	const availableModels = ctx.modelRegistry.getAll();
+	const currentThinkingLevel = pi.getThinkingLevel();
+	const loaded = await readBtwSettings();
+	const settings = loaded.kind === "loaded" ? loaded.settings : {};
+	const configured = settings.model ? parseBtwModelReference(settings.model) : undefined;
+	const configuredModel = configured
+		? availableModels.find(
+				(model) => model.provider === configured.provider && model.id === configured.modelId,
+			)
+		: undefined;
+	const model = configuredModel ?? currentModel;
+	return showBtwCommandMenu(ctx, {
+		currentModelLabel: currentModel ? `${currentModel.provider}/${currentModel.id}` : undefined,
+		currentThinkingLevel,
+		availableThinkingLevels: model ? getSupportedThinkingLevels(model) : BTW_THINKING_LEVELS,
+		hasActiveCard,
+	});
+}
+
+async function loadSettingsForCommand(ctx: ExtensionCommandContext): Promise<BtwSettings> {
+	const settingsResult = await readBtwSettings();
+	if (settingsResult.kind === "loaded") return settingsResult.settings;
+	if (settingsResult.kind === "invalid") {
+		notifySafely(ctx, `pi-btw settings ignored: ${settingsResult.reason}`, "warning");
+	}
+	return {};
+}
+
+function readFocusedComponent(tui: TUI): Component | null | undefined {
+	const candidate = tui as TUI & { getFocusedComponent?: () => Component | null };
+	return typeof candidate.getFocusedComponent === "function"
+		? candidate.getFocusedComponent()
+		: undefined;
 }
 
 function readBtwSessionId(ctx: ExtensionCommandContext): string | undefined {
@@ -224,712 +479,8 @@ function notifySafely(
 	}
 }
 
-export interface BtwExtensionDependencies {
-	showCommandMenu?: (
-		pi: ExtensionAPI,
-		ctx: ExtensionCommandContext,
-		resumeThreads: readonly BtwResumeThreadSummary[],
-	) => Promise<BtwCommandMenuResult>;
-	pickMainEntry?: typeof pickMainEntry;
-	loadSettings?: typeof loadSettingsForCommand;
-	resolveModel?: typeof resolveBtwModelWithLoader;
-	runThread?: typeof runBtwThread;
-	runFullscreen?: RunBtwFullscreen;
-}
-
-export default function btw(pi: ExtensionAPI, dependencies: BtwExtensionDependencies = {}) {
-	const showCommandMenu = dependencies.showCommandMenu ?? showCommandMenuForBtw;
-	const pickEntry = dependencies.pickMainEntry ?? pickMainEntry;
-	const loadSettings = dependencies.loadSettings ?? loadSettingsForCommand;
-	const resolveModel = dependencies.resolveModel ?? resolveBtwModelWithLoader;
-	const runThread = dependencies.runThread ?? runBtwThread;
-	const runFullscreen = dependencies.runFullscreen ?? runBtwFullscreen;
-	// Pi creates a fresh extension instance after session replacement or reload.
-	const resumableThreads = new Map<string, BtwThreadState>();
-	let nextThreadNumber = 1;
-	const listResumeThreads = (): BtwResumeThreadSummary[] =>
-		[...resumableThreads.values()]
-			.reverse()
-			.filter((state) => state.thread.turns.length > 0 && state.title)
-			.sort(
-				(first, second) => second.updatedAt - first.updatedAt || second.createdAt - first.createdAt,
-			)
-			.map((state) => ({
-				id: state.id,
-				title: state.title ?? "Untitled side thread",
-				questionCount: state.thread.turns.length,
-			}));
-	pi.registerCommand("btw", {
-		description: "Ask a quick side question without adding it to the main conversation",
-		handler: async (args, ctx) => {
-			const question = args.trim();
-			if (ctx.mode !== "tui") {
-				ctx.ui.notify("/btw requires interactive TUI mode", "error");
-				return;
-			}
-
-			let menuResult: BtwCommandMenuResult = "start";
-			let selectedConversationContext: string | undefined;
-			if (!question) {
-				while (true) {
-					menuResult = await showCommandMenu(pi, ctx, listResumeThreads());
-					if (menuResult === "closed") return;
-					if (menuResult !== "tree") break;
-
-					const treeResult = await pickEntry(pi, ctx);
-					if (treeResult.kind === "closed") return;
-					if (treeResult.kind === "back") continue;
-					try {
-						if (!ctx.sessionManager.getEntry(treeResult.entryId)) {
-							notifySafely(ctx, "The selected main-thread entry is no longer available", "warning");
-							continue;
-						}
-						const branch = ctx.sessionManager.getBranch(treeResult.entryId);
-						if (branch.at(-1)?.id !== treeResult.entryId) {
-							notifySafely(
-								ctx,
-								"The selected main-thread branch is no longer available",
-								"warning",
-							);
-							continue;
-						}
-						selectedConversationContext = buildConversationContext(branch);
-						menuResult = "start";
-						break;
-					} catch {
-						return;
-					}
-				}
-			}
-
-			const settings = await loadSettings(ctx);
-			const sameAsMainThinkingLevel = settings.thinkingLevel === undefined;
-			const resolution = await resolveModel(settings, ctx);
-			if (resolution.kind === "cancelled") {
-				notifySafely(ctx, "Cancelled", "info");
-				return;
-			}
-			if (resolution.kind === "unavailable") {
-				notifySafely(ctx, "No available model for /btw", "error");
-				return;
-			}
-
-			let state =
-				typeof menuResult === "object" ? resumableThreads.get(menuResult.threadId) : undefined;
-			if (typeof menuResult === "object" && !state) {
-				notifySafely(ctx, "The selected /btw side thread is no longer available", "warning");
-				return;
-			}
-			const startingTurnCount = state?.thread.turns.length ?? 0;
-
-			try {
-				await runFullscreen(
-					ctx,
-					(fullscreenCtx) => {
-						if (!state) {
-							const createdAt = Date.now();
-							state = {
-								id: `btw-${nextThreadNumber}`,
-								thread: createSideThread(
-									selectedConversationContext ??
-										buildConversationContext(fullscreenCtx.sessionManager.getBranch()),
-								),
-								thinkingLevel: settings.thinkingLevel ?? pi.getThinkingLevel(),
-								createdAt,
-								updatedAt: createdAt,
-							};
-							nextThreadNumber += 1;
-						}
-						return runThread({
-							initialQuestion: question || undefined,
-							selected: resolution.selected,
-							thinkingLevel: state.thinkingLevel,
-							rememberThinkingLevelChanges:
-								!sameAsMainThinkingLevel && effectiveRememberThinkingLevelChanges(settings),
-							state,
-							ctx: fullscreenCtx,
-						});
-					},
-					{ copyOnSelect: effectiveFullscreenCopyOnSelect(settings) },
-				);
-			} finally {
-				if (state?.title && state.thread.turns.length > 0) {
-					if (state.thread.turns.length > startingTurnCount) {
-						resumableThreads.delete(state.id);
-					}
-					resumableThreads.set(state.id, state);
-				}
-			}
-		},
-	});
-}
-
-async function showCommandMenuForBtw(
-	pi: ExtensionAPI,
-	ctx: ExtensionCommandContext,
-	resumeThreads: readonly BtwResumeThreadSummary[],
-): Promise<BtwCommandMenuResult> {
-	const currentModel = ctx.model;
-	const availableModels = ctx.modelRegistry.getAll();
-	const currentThinkingLevel = pi.getThinkingLevel();
-	const loaded = await readBtwSettings();
-	const settings = loaded.kind === "loaded" ? loaded.settings : {};
-	const configured = settings.model ? parseBtwModelReference(settings.model) : undefined;
-	const configuredModel = configured
-		? availableModels.find(
-				(model) => model.provider === configured.provider && model.id === configured.modelId,
-			)
-		: undefined;
-	const model = configuredModel ?? currentModel;
-	return showBtwCommandMenu(ctx, {
-		currentThinkingLevel,
-		availableThinkingLevels: model ? getSupportedThinkingLevels(model) : BTW_THINKING_LEVELS,
-		resumeThreads,
-	});
-}
-
-async function loadSettingsForCommand(ctx: ExtensionCommandContext): Promise<BtwSettings> {
-	const settingsResult = await readBtwSettings();
-	if (settingsResult.kind === "loaded") return settingsResult.settings;
-	if (settingsResult.kind === "invalid") {
-		notifySafely(ctx, `pi-btw settings ignored: ${settingsResult.reason}`, "warning");
-	}
-	return {};
-}
-
-type ModelResolutionOutcome =
-	| { kind: "cancelled" }
-	| { kind: "unavailable" }
-	| { kind: "selected"; selected: ResolvedBtwModel };
-
-async function resolveBtwModelWithLoader(
-	settings: BtwSettings,
-	ctx: ExtensionCommandContext,
-): Promise<ModelResolutionOutcome> {
-	return ctx.ui.custom<ModelResolutionOutcome>((tui, theme, _keybindings, done) => {
-		const loader = new BorderedLoader(tui, theme, "Resolving /btw model credentials...");
-		let settled = false;
-		loader.onAbort = () => {
-			if (settled) return;
-			settled = true;
-			done({ kind: "cancelled" });
-		};
-
-		resolveBtwModel({
-			settings,
-			currentModel: ctx.model,
-			modelRegistry: ctx.modelRegistry,
-			warn: (message) => {
-				if (!settled) notifySafely(ctx, message, "warning");
-			},
-		})
-			.then((selected) => {
-				if (settled) return;
-				settled = true;
-				done(selected ? { kind: "selected", selected } : { kind: "unavailable" });
-			})
-			.catch(() => {
-				if (settled) return;
-				settled = true;
-				done({ kind: "unavailable" });
-			});
-
-		return loader;
-	});
-}
-
-interface RunBtwThreadDependencies {
-	ask?: typeof askThreadQuestion;
-	interact?: typeof showThreadComposer;
-	chooseBringToMain?: typeof chooseBringToMain;
-	deliverBringToMain?: typeof loadBringToMainDraft;
-	persistThinkingLevel?: (level: BtwThinkingLevel) => Promise<unknown>;
-	now?: () => number;
-}
-
-export type BtwThreadResult = { kind: "closed" };
-
-type BtwThreadThinkingControl = Omit<BtwThinkingControl, "keybindings">;
-
-interface BtwThreadSteeringControl {
-	questions: readonly string[];
-	submit: (question: string) => void;
-	thinking: BtwThreadThinkingControl;
-}
-
-type BtwBringToMainChoice =
-	| BtwThreadResult
-	| {
-			kind: "bringToMain";
-			draft: string;
-			summary: BtwBringToMainSummary;
-			selectionState?: BtwTextRangeSelectorState;
-	  }
-	| { kind: "back" };
-
-type BtwBringToMainDelivery = "loaded" | "back" | "closed";
-
-interface RunBtwThreadOptions {
-	initialQuestion?: string;
-	selected: ResolvedBtwModel;
-	thinkingLevel: BtwThinkingLevel;
-	rememberThinkingLevelChanges?: boolean;
-	settingsPath?: string;
-	state?: BtwThreadState;
-	ctx: ExtensionCommandContext;
-	dependencies?: RunBtwThreadDependencies;
-}
-
-export async function runBtwThread({
-	initialQuestion,
-	selected,
-	thinkingLevel,
-	rememberThinkingLevelChanges = false,
-	settingsPath,
-	state,
-	ctx,
-	dependencies = {},
-}: RunBtwThreadOptions): Promise<BtwThreadResult> {
-	const ask = dependencies.ask ?? askThreadQuestion;
-	const interact = dependencies.interact ?? showThreadComposer;
-	const chooseBringToMainAction = dependencies.chooseBringToMain ?? chooseBringToMain;
-	const deliverBringToMainDraft = dependencies.deliverBringToMain ?? loadBringToMainDraft;
-	const persistThinkingLevel =
-		dependencies.persistThinkingLevel ??
-		((level: BtwThinkingLevel) => updateBtwSettings({ thinkingLevel: level }, { settingsPath }));
-	const now = dependencies.now ?? Date.now;
-	const thread =
-		state?.thread ?? createSideThread(buildConversationContext(ctx.sessionManager.getBranch()));
-	const thinkingLevels = getSupportedThinkingLevels(selected.model);
-	const pendingWrites = new Set<Promise<void>>();
-	const steeringQuestions: string[] = [];
-	let activeThinkingLevel = clampThinkingLevel(
-		selected.model,
-		state?.thinkingLevel ?? thinkingLevel,
-	);
-	if (state) state.thinkingLevel = activeThinkingLevel;
-	let pendingQuestion = initialQuestion;
-	let composerDraft: string | undefined;
-	const createThinkingControl = (): BtwThreadThinkingControl => ({
-		level: activeThinkingLevel,
-		levels: thinkingLevels,
-		onChange: (level) => {
-			if (!thinkingLevels.includes(level)) return;
-			activeThinkingLevel = level;
-			if (state) state.thinkingLevel = level;
-			if (!rememberThinkingLevelChanges) return;
-			let write!: Promise<void>;
-			write = Promise.resolve()
-				.then(() => persistThinkingLevel(level))
-				.then(() => undefined)
-				.catch((error: unknown) => {
-					notifySafely(
-						ctx,
-						`Thinking level changed to ${level}, but could not be remembered in pi-btw.json: ${formatError(error)}`,
-						"warning",
-					);
-				})
-				.finally(() => pendingWrites.delete(write));
-			pendingWrites.add(write);
-		},
-	});
-
-	try {
-		while (true) {
-			if (!pendingQuestion) {
-				const action = await interact(
-					thread,
-					thread.turns.length > 0,
-					ctx,
-					composerDraft,
-					createThinkingControl(),
-				);
-				if (action.kind === "close") return { kind: "closed" };
-				if (action.kind === "bringToMain") {
-					const choice = await chooseBringToMainAction(thread, ctx);
-					if (choice.kind === "closed") return choice;
-					if (choice.kind === "back") {
-						composerDraft = action.questionDraft;
-						continue;
-					}
-					const delivery = await deliverBringToMainDraft(choice.draft, ctx, choice.summary);
-					if (delivery === "loaded" || delivery === "closed") return { kind: "closed" };
-					composerDraft = action.questionDraft;
-					continue;
-				}
-				composerDraft = undefined;
-				pendingQuestion = action.question;
-			}
-
-			const result = await ask(thread, pendingQuestion, selected, activeThinkingLevel, ctx, {
-				questions: steeringQuestions,
-				submit: (question) => steeringQuestions.push(question),
-				thinking: createThinkingControl(),
-			});
-			if (result.kind === "aborted") {
-				notifySafely(ctx, "Cancelled", "info");
-				return { kind: "closed" };
-			}
-			if (result.kind === "error") {
-				thread.turns.push({
-					kind: "error",
-					question: pendingQuestion,
-					answer: result.message,
-				});
-			}
-			if (state) {
-				state.title ||= sanitizeSingleLine(pendingQuestion) || "Untitled side thread";
-				state.updatedAt = now();
-			}
-
-			pendingQuestion = steeringQuestions.shift();
-		}
-	} finally {
-		await Promise.allSettled([...pendingWrites]);
-	}
-}
-
-interface ChooseBringToMainDependencies {
-	showMenu?: typeof showBtwMenu;
-	showPreview?: typeof showBringToMainPreview;
-}
-
-export async function chooseBringToMain(
-	thread: SideThread,
-	ctx: ExtensionCommandContext,
-	dependencies: ChooseBringToMainDependencies = {},
-): Promise<BtwBringToMainChoice> {
-	const answered = getAnsweredTurns(thread.turns);
-	if (answered.length === 0) return { kind: "back" };
-	const showMenu = dependencies.showMenu ?? showBtwMenu;
-	const showPreview = dependencies.showPreview ?? showBringToMainPreview;
-	const makeChoice = (segments: readonly BtwBringToMainSegment[]) => ({
-		kind: "bringToMain" as const,
-		draft: formatBtwBringToMain(segments),
-		summary: summarizeBringToMain(segments),
-	});
-
-	const latestSegments = buildQuickBringToMainSegments(thread.turns, { kind: "latest" });
-	const entireSegments = buildQuickBringToMainSegments(thread.turns, { kind: "entire" });
-	const latestOption = `Latest question and answer  1 Q&A · ~${estimateBringToMainTokens(latestSegments)} tokens`;
-	const fromOption = "From a question onward…  Choose a starting question";
-	const exactOption = "Select exact text…  Lines or characters";
-	const entireOption = `Entire side thread  ${answered.length} Q&A · ~${estimateBringToMainTokens(entireSegments)} tokens`;
-	const cancelOption = "Cancel  Return to the side thread";
-	let selectedScope: string | undefined;
-
-	while (true) {
-		const scopeResult = await showMenu(
-			ctx,
-			"Bring what back to the main thread?",
-			[latestOption, fromOption, exactOption, entireOption, cancelOption],
-			selectedScope,
-		);
-		if (scopeResult.kind === "close") return { kind: "closed" };
-		if (scopeResult.kind === "back" || scopeResult.value === cancelOption) return { kind: "back" };
-		const scope = scopeResult.value;
-		selectedScope = scope;
-		if (scope === latestOption) return makeChoice(latestSegments);
-		if (scope === entireOption) {
-			const choice = makeChoice(entireSegments);
-			const preview = await showPreview(ctx, choice.draft, choice.summary);
-			if (preview.kind === "close") return { kind: "closed" };
-			if (preview.kind === "back") continue;
-			return choice;
-		}
-		if (scope === fromOption) {
-			const questions = answered.map(
-				(turn, index) => `${index + 1}. ${truncatePreview(sanitizeSingleLine(turn.question))}`,
-			);
-			let selectedQuestion: string | undefined;
-			while (true) {
-				const questionResult = await showMenu(
-					ctx,
-					"Start from which question?",
-					questions,
-					selectedQuestion,
-				);
-				if (questionResult.kind === "close") return { kind: "closed" };
-				if (questionResult.kind === "back") break;
-				const answeredTurnIndex = questions.indexOf(questionResult.value);
-				if (answeredTurnIndex < 0) continue;
-				selectedQuestion = questionResult.value;
-				const choice = makeChoice(
-					buildQuickBringToMainSegments(thread.turns, { kind: "from", answeredTurnIndex }),
-				);
-				const preview = await showPreview(ctx, choice.draft, choice.summary);
-				if (preview.kind === "close") return { kind: "closed" };
-				if (preview.kind === "back") continue;
-				return choice;
-			}
-			continue;
-		}
-
-		if (scope !== exactOption) continue;
-		let selectionState: BtwTextRangeSelectorState | undefined;
-		while (true) {
-			const selectedRange = await showBtwCustomPreservingEditor<BtwBringToMainChoice>(
-				ctx,
-				(tui, theme, keybindings, done) => {
-					let selector: BtwTextRangeSelector;
-					selector = new BtwTextRangeSelector(
-						tui,
-						theme,
-						keybindings,
-						thread.turns,
-						(action) => {
-							if (action.kind === "back") done({ kind: "back" });
-							else if (action.kind === "close") done({ kind: "closed" });
-							else done({ ...makeChoice(action.segments), selectionState: selector.getState() });
-						},
-						selectionState,
-					);
-					return selector;
-				},
-			);
-			if (!selectedRange) return { kind: "closed" };
-			if (selectedRange.kind === "closed") return selectedRange;
-			if (selectedRange.kind === "back") break;
-			const preview = await showPreview(ctx, selectedRange.draft, selectedRange.summary);
-			if (preview.kind === "close") return { kind: "closed" };
-			if (preview.kind === "back") {
-				selectionState = selectedRange.selectionState;
-				continue;
-			}
-			return {
-				kind: "bringToMain",
-				draft: selectedRange.draft,
-				summary: selectedRange.summary,
-			};
-		}
-	}
-}
-
-type BtwMenuSelectorAction =
-	| { kind: "select"; value: string }
-	| { kind: "back" }
-	| { kind: "close" };
-
-type BtwBringToMainPreviewAction = { kind: "bring" } | { kind: "back" } | { kind: "close" };
-
-async function showBringToMainPreview(
-	ctx: ExtensionCommandContext,
-	draft: string,
-	summary: BtwBringToMainSummary,
-): Promise<BtwBringToMainPreviewAction> {
-	const { defineMenu, runMenu } = await import("@narumitw/pi-tui-kit");
-	if (ctx.signal?.aborted) return { kind: "close" };
-	let confirmed = false;
-	const count = summary.messages === 1 ? "1 message" : `${summary.messages} messages`;
-	const lineCount = summary.lines === 1 ? "1 line" : `${summary.lines} lines`;
-	const menu = defineMenu<void, "preview", "bring", MenuContext>({
-		start: "preview",
-		screens: {
-			preview: () => ({
-				kind: "review",
-				title: `Preview · ${count} · ${lineCount} · ~${summary.tokens} tokens`,
-				content: draft,
-				viewportSize: "adaptive",
-				hint: "back",
-				confirm: { id: "bring", label: "Bring", action: "bring" },
-			}),
-		},
-		actions: {
-			bring: async () => {
-				confirmed = true;
-				return { kind: "close" } as const;
-			},
-		},
-	});
-	const result = await runBtwMenuPreservingEditor(ctx, (menuContext) =>
-		runMenu(menuContext, menu, { getState: () => undefined }),
-	);
-	if (confirmed && result.kind === "closed" && result.reason === "close") {
-		return { kind: "bring" };
-	}
-	return terminalBtwMenuAction(result);
-}
-
-async function showBtwMenu(
-	ctx: ExtensionCommandContext,
-	title: string,
-	options: readonly string[],
-	initialValue?: string,
-): Promise<BtwMenuSelectorAction> {
-	const { defineMenu, runMenu } = await import("@narumitw/pi-tui-kit");
-	if (ctx.signal?.aborted) return { kind: "close" };
-	const items = options.map((label, index) => ({ id: `option-${index}`, label }));
-	const initialIndex = initialValue === undefined ? -1 : options.indexOf(initialValue);
-	let selectedValue: string | undefined;
-	const menu = defineMenu<void, "choices", "select", MenuContext>({
-		start: "choices",
-		screens: {
-			choices: () => ({
-				kind: "choice",
-				title,
-				items,
-				action: "select",
-				initialItemId: initialIndex >= 0 ? `option-${initialIndex}` : undefined,
-				hint: "back",
-			}),
-		},
-		actions: {
-			select: async ({ itemId }: { itemId: string }) => {
-				const index = Number.parseInt(itemId.slice("option-".length), 10);
-				selectedValue = options[index];
-				return selectedValue === undefined
-					? ({ kind: "stay" } as const)
-					: ({ kind: "close" } as const);
-			},
-		},
-	});
-	const result = await runBtwMenuPreservingEditor(ctx, (menuContext) =>
-		runMenu(menuContext, menu, { getState: () => undefined }),
-	);
-	return selectedValue !== undefined && result.kind === "closed" && result.reason === "close"
-		? { kind: "select", value: selectedValue }
-		: terminalBtwMenuAction(result);
-}
-
-function terminalBtwMenuAction(result: RunMenuResult): { kind: "back" } | { kind: "close" } {
-	if (result.kind === "closed") return { kind: result.reason };
-	if (result.kind === "error") throw result.error;
-	return { kind: "close" };
-}
-
-export async function loadBringToMainDraft(
-	draft: string,
-	ctx: ExtensionCommandContext,
-	summary: BtwBringToMainSummary,
-): Promise<BtwBringToMainDelivery> {
-	const describeContent = () =>
-		`${summary.messages} ${summary.messages === 1 ? "message" : "messages"} (~${summary.tokens} ${summary.tokens === 1 ? "token" : "tokens"})`;
-	const existing = ctx.ui.getEditorText();
-	if (!existing.trim()) {
-		ctx.ui.setEditorText(draft);
-		ctx.ui.notify(
-			`Brought ${describeContent()} to the main editor. Review and submit when ready.`,
-			"info",
-		);
-		return "loaded";
-	}
-
-	const appendOption = "Append after current draft  Recommended";
-	const replaceOption = "⚠ Replace current draft  Discards current editor text";
-	const cancelOption = "Cancel  Return to the side thread";
-	while (true) {
-		const action = await showBtwMenu(ctx, "The main editor already has a draft", [
-			appendOption,
-			replaceOption,
-			cancelOption,
-		]);
-		if (action.kind === "close") return "closed";
-		if (action.kind === "back" || action.value === cancelOption) return "back";
-		if (action.value === appendOption) {
-			ctx.ui.setEditorText(`${ctx.ui.getEditorText()}\n\n${draft}`);
-			ctx.ui.notify(
-				`Appended ${describeContent()} to the existing main-editor draft. Review and submit when ready.`,
-				"info",
-			);
-			return "loaded";
-		}
-		if (action.value !== replaceOption) continue;
-
-		const current = ctx.ui.getEditorText();
-		const characters = [...current].length;
-		const confirmed = await showBtwMenu(
-			ctx,
-			`Replace the current ${characters}-character editor draft?`,
-			["Back  Keep current editor text", "⚠ Replace current draft  Cannot be undone"],
-		);
-		if (confirmed.kind === "close") return "closed";
-		if (confirmed.kind === "back" || confirmed.value === "Back  Keep current editor text") continue;
-		if (confirmed.value !== "⚠ Replace current draft  Cannot be undone") continue;
-		if (ctx.ui.getEditorText() !== current) {
-			ctx.ui.notify(
-				"The main editor changed during confirmation. Review the updated draft and choose again.",
-				"warning",
-			);
-			continue;
-		}
-		ctx.ui.setEditorText(draft);
-		ctx.ui.notify(
-			`Replaced the main-editor draft with ${describeContent()}. Review and submit when ready.`,
-			"info",
-		);
-		return "loaded";
-	}
-}
-
-function truncatePreview(text: string): string {
-	return text.length <= 72 ? text : `${text.slice(0, 69)}…`;
-}
-
-async function askThreadQuestion(
-	thread: SideThread,
-	question: string,
-	selected: ResolvedBtwModel,
-	thinkingLevel: BtwThinkingLevel,
-	ctx: ExtensionCommandContext,
-	steering: BtwThreadSteeringControl,
-) {
-	return ctx.ui.custom<Awaited<ReturnType<typeof completeSideThreadTurn>>>(
-		(tui, theme, keybindings, done) => {
-			let settled = false;
-			const view = new BtwAnsweringView(
-				tui,
-				theme,
-				thread.turns,
-				question,
-				() => {
-					if (settled) return;
-					settled = true;
-					done({ kind: "aborted" });
-				},
-				thinkingLevel,
-				{
-					steering: {
-						questions: steering.questions,
-						onSubmit: steering.submit,
-						thinking: { ...steering.thinking, keybindings },
-					},
-				},
-			);
-			completeSideThreadTurn({
-				thread,
-				question,
-				model: selected.model,
-				thinkingLevel,
-				auth: selected.auth,
-				signal: view.signal,
-				completeSimple: createModelRegistryCompleteSimple(ctx.modelRegistry),
-				sessionId: readBtwSessionId(ctx),
-			}).then((result) => {
-				if (settled) return;
-				settled = true;
-				view.finish();
-				done(result);
-			});
-			return view;
-		},
-	);
-}
-
-async function showThreadComposer(
-	thread: SideThread,
-	startAtBottom: boolean,
-	ctx: ExtensionCommandContext,
-	initialQuestion: string | undefined,
-	thinking: BtwThreadThinkingControl,
-): Promise<TranscriptPagerAction> {
-	return ctx.ui.custom<TranscriptPagerAction>(
-		(tui, theme, keybindings, done) =>
-			new BtwTranscriptPager(tui, theme, thread.turns, done, {
-				startAtBottom,
-				initialQuestion,
-				thinking: { ...thinking, keybindings },
-			}),
-	);
+function formatError(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 type MessageContentBlock = {

@@ -3,18 +3,14 @@ import { constants } from "node:fs";
 import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { BTW_THINKING_LEVELS, type BtwThinkingLevel } from "./side-thread.js";
+import { BTW_THINKING_LEVELS, type BtwThinkingLevel } from "./side-question.js";
 
 export const BTW_SETTINGS_FILE = "pi-btw.json";
-export const DEFAULT_FULLSCREEN_COPY_ON_SELECT = true;
-export const DEFAULT_REMEMBER_THINKING_LEVEL_CHANGES = true;
 const MAX_SETTINGS_BYTES = 64 * 1024;
 
 export interface BtwSettings {
 	model?: string;
 	thinkingLevel?: BtwThinkingLevel;
-	rememberThinkingLevelChanges?: boolean;
-	fullscreenCopyOnSelect?: boolean;
 }
 
 export type BtwSettingsLoadResult =
@@ -24,8 +20,6 @@ export type BtwSettingsLoadResult =
 
 export interface BtwSettingsPatch {
 	thinkingLevel?: BtwThinkingLevel;
-	rememberThinkingLevelChanges?: boolean;
-	fullscreenCopyOnSelect?: boolean;
 }
 
 export interface UpdateBtwSettingsOptions {
@@ -56,16 +50,6 @@ export function normalizeBtwSettings(value: unknown): BtwSettings | undefined {
 		if (!isBtwThinkingLevel(thinkingLevel)) return undefined;
 		settings.thinkingLevel = thinkingLevel;
 	}
-	if (Object.hasOwn(value, "rememberThinkingLevelChanges")) {
-		const remember = Reflect.get(value, "rememberThinkingLevelChanges");
-		if (typeof remember !== "boolean") return undefined;
-		settings.rememberThinkingLevelChanges = remember;
-	}
-	if (Object.hasOwn(value, "fullscreenCopyOnSelect")) {
-		const copyOnSelect = Reflect.get(value, "fullscreenCopyOnSelect");
-		if (typeof copyOnSelect !== "boolean") return undefined;
-		settings.fullscreenCopyOnSelect = copyOnSelect;
-	}
 	return settings;
 }
 
@@ -76,14 +60,6 @@ export function parseBtwModelReference(
 	const separator = reference.indexOf("/");
 	if (separator <= 0 || separator === reference.length - 1) return undefined;
 	return { provider: reference.slice(0, separator), modelId: reference.slice(separator + 1) };
-}
-
-export function effectiveFullscreenCopyOnSelect(settings: BtwSettings): boolean {
-	return settings.fullscreenCopyOnSelect ?? DEFAULT_FULLSCREEN_COPY_ON_SELECT;
-}
-
-export function effectiveRememberThinkingLevelChanges(settings: BtwSettings): boolean {
-	return settings.rememberThinkingLevelChanges ?? DEFAULT_REMEMBER_THINKING_LEVEL_CHANGES;
 }
 
 export async function readBtwSettings(
@@ -241,13 +217,6 @@ function applyBtwSettingsPatch(
 	if (Object.hasOwn(patch, "thinkingLevel")) {
 		if (patch.thinkingLevel === undefined) delete updated.thinkingLevel;
 		else updated.thinkingLevel = patch.thinkingLevel;
-	}
-	if (Object.hasOwn(patch, "rememberThinkingLevelChanges")) {
-		updated.rememberThinkingLevelChanges = patch.rememberThinkingLevelChanges;
-	}
-	if (Object.hasOwn(patch, "fullscreenCopyOnSelect")) {
-		if (patch.fullscreenCopyOnSelect === undefined) delete updated.fullscreenCopyOnSelect;
-		else updated.fullscreenCopyOnSelect = patch.fullscreenCopyOnSelect;
 	}
 	return updated;
 }

@@ -1,5 +1,13 @@
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+
+const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
 export function sanitizeSingleLine(text: string): string {
-	return [...text.replace(/[\r\n\t]/gu, " ")]
+	return [
+		...stripTerminalSequences(text)
+			.replace(BIDI_CONTROLS, "")
+			.replace(/[\r\n\t]/gu, " "),
+	]
 		.filter((character) => {
 			const code = character.charCodeAt(0);
 			return code > 31 && (code < 127 || code > 159);
@@ -9,20 +17,14 @@ export function sanitizeSingleLine(text: string): string {
 		.trim();
 }
 
-export function formatKeyLabel(key: string): string {
-	const sanitized = sanitizeSingleLine(key);
-	if (!sanitized) return "";
-	return sanitized
-		.split("+")
-		.map((part) => {
-			const lower = part.toLowerCase();
-			if (lower === "shift") return "Shift";
-			if (lower === "ctrl") return "Ctrl";
-			if (lower === "alt") return "Alt";
-			if (lower === "super") return "Super";
-			return part.length === 1
-				? part.toUpperCase()
-				: `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`;
+export function sanitizeMultiline(text: string): string {
+	return [...stripTerminalSequences(text).replace(BIDI_CONTROLS, "").replace(/\r\n?/gu, "\n")]
+		.map((character) => {
+			if (character === "\n") return character;
+			if (character === "\t") return "   ";
+			const code = character.charCodeAt(0);
+			if (code <= 31 || (code >= 127 && code <= 159)) return "";
+			return character;
 		})
-		.join("+");
+		.join("");
 }

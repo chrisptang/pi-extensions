@@ -14,7 +14,13 @@ test("declared generated entry preserves registration and partial lifecycle clea
 		const mock = createMockPi();
 		await extension(mock.pi);
 		assert.ok(mock.commands.has("btw"));
-		assert.equal(mock.events.has("session_shutdown"), false);
+		assert.equal(mock.events.has("session_start"), true);
+		assert.equal(mock.events.has("session_shutdown"), true);
+		// Partial/repeated shutdown cleanup is idempotent without any active card.
+		for (const handler of mock.events.get("session_shutdown") ?? []) {
+			await handler({}, { mode: "tui", ui: { setWidget() {} } });
+			await handler({}, { mode: "tui", ui: { setWidget() {} } });
+		}
 	} finally {
 		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
