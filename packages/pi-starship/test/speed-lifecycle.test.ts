@@ -149,6 +149,39 @@ test("speed footer updates on first content and final usage, resetting for each 
 	assert.equal(text(footer), "TTFT 0.88s · 66.7 tok/s");
 });
 
+test("throughput falls back to Pi's final stream duration without inventing TTFT", async (t) => {
+	const runtime = await setup(t);
+	const footer = runtime.mount();
+	for (const overrides of [
+		...[undefined, 0, -1, Number.NaN, Infinity].map((durationMs) => ({ durationMs })),
+		{ model: "other" },
+		{ provider: "other" },
+		{ stopReason: "aborted" },
+	]) {
+		const message = { ...assistant, durationMs: 2000, ...overrides };
+		await runtime.emit("message_start", { message });
+		await runtime.emit("message_end", { message });
+	}
+	const message = { ...assistant, durationMs: 2000 };
+	await runtime.emit("message_start", { message: assistant });
+	await runtime.emit("model_select");
+	await runtime.emit("message_end", { message });
+	assert.equal(text(footer), "TTFT — · — tok/s");
+
+	await runtime.emit("message_start", { message: assistant });
+	await runtime.content();
+	await runtime.emit("message_end", { message });
+	assert.equal(text(footer), "TTFT — · 100.0 tok/s");
+
+	await runtime.emit("before_provider_request");
+	await runtime.emit("message_start", { message: assistant });
+	runtime.setTime(500);
+	await runtime.content();
+	runtime.setTime(3000);
+	await runtime.emit("message_end", { message });
+	assert.equal(text(footer), "TTFT 0.50s · 80.0 tok/s");
+});
+
 test("TTFT accepts nonempty content across every normalized content event", async (t) => {
 	const runtime = await setup(t);
 	const footer = runtime.mount();

@@ -153,6 +153,7 @@ Terraform workspace precedence is `TF_WORKSPACE`, `TF_DATA_DIR/environment`, the
   `$ttft` is the session mean of client-observed time from Pi's provider-request hook to the first nonempty text, thinking, or tool-call content event of each request, including redacted thinking when reported; empty block starts, headers, and content-free stream frames do not count.
   It uses a monotonic clock, has two decimals and an `s` suffix, and each new request joins the mean as soon as its first content arrives.
   `$tok_per_sec` divides total output tokens by total request duration across completed requests, with one decimal; it includes TTFT, excludes time between requests such as tool execution, and is not decode-only speed.
+  When a provider skips Pi's request hook, throughput uses the completed assistant message's `durationMs` if available. This includes any tool work inside that stream; the stream contributes no TTFT sample.
   Output already includes reported reasoning tokens, so they are not added again.
   Errors, cancellation, deferred/pending responses, and interrupted unfinished requests keep their measured TTFT in the mean but contribute no throughput; `stop`, `length`, and `toolUse` responses count fully.
   Requests with missing or invalid output usage or nonpositive durations add no throughput measurement; reported zero output remains `0.0`.

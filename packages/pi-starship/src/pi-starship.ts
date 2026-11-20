@@ -65,7 +65,7 @@ interface RuntimeState {
 	pendingInputAt?: number;
 	responseStartedAt?: number;
 	responseDurationSeconds?: number;
-	responseRequest?: { provider: string; model: string; startedAt: number; ttftCounted?: boolean };
+	responseRequest?: { provider: string; model: string; startedAt?: number; ttftCounted?: boolean };
 	responseTotals: {
 		requests: number;
 		ttftSeconds: number;
@@ -533,7 +533,17 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		runtime.pendingInputAt ??= performance.now();
 	});
 	pi.on("message_start", (event, ctx) => {
-		if (!ownsRuntime(ctx) || event.message.role !== "user") return;
+		if (!ownsRuntime(ctx)) return;
+		const { message } = event;
+		if (
+			message.role === "assistant" &&
+			ctx.model?.provider === message.provider &&
+			ctx.model.id === message.model
+		) {
+			// Without a request hook, only Pi's final stream duration can measure throughput.
+			runtime.responseRequest ??= { provider: message.provider, model: message.model };
+		}
+		if (message.role !== "user") return;
 		// Confirm input reached the agent; handled inputs never start a response timer.
 		runtime.responseStartedAt ??= runtime.pendingInputAt;
 		runtime.pendingInputAt = undefined;
@@ -555,7 +565,7 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 	});
 	pi.on("message_update", (event, ctx) => {
 		const request = currentResponse(ctx, event.message);
-		if (!request || request.ttftCounted) return;
+		if (request?.startedAt === undefined || request.ttftCounted) return;
 		if (!hasResponseContent(event.assistantMessageEvent)) return;
 		request.ttftCounted = true;
 		runtime.responseTotals.requests += 1;
@@ -567,11 +577,20 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		if (!request || event.message.role !== "assistant") return;
 		runtime.responseRequest = undefined;
 		if (["stop", "length", "toolUse"].includes(event.message.stopReason)) {
-			const seconds = (performance.now() - request.startedAt) / 1000;
+			const durationMs =
+				request.startedAt === undefined
+					? event.message.durationMs
+					: performance.now() - request.startedAt;
 			const output = event.message.usage?.output;
-			if (seconds > 0 && Number.isFinite(output) && output >= 0) {
+			if (
+				durationMs !== undefined &&
+				Number.isFinite(durationMs) &&
+				durationMs > 0 &&
+				Number.isFinite(output) &&
+				output >= 0
+			) {
 				runtime.responseTotals.outputTokens += output;
-				runtime.responseTotals.durationSeconds += seconds;
+				runtime.responseTotals.durationSeconds += durationMs / 1000;
 			}
 		}
 		refresh();
