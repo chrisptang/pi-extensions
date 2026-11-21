@@ -528,6 +528,47 @@ test("rejects parent-only model providers and credentials before child launch", 
 	}
 });
 
+test("named agents and skills use their own model when the parent provider cannot be inherited", async () => {
+	const model = "child-provider/child-model";
+	const requests: ChildRequest[] = [];
+	const { mock, context } = await setup(
+		{
+			agents: agentRegistry([agentDefinition({ name: "worker", model })]),
+			skills: skillRegistry(skillDefinition({ name: "audit", model })),
+			runChild: async (request) => {
+				requests.push(request);
+				return completed("done");
+			},
+		},
+		{},
+		{
+			modelRegistry: {
+				getRegisteredProviderIds: () => ["test-provider"],
+				getProviderAuthStatus: () => ({ configured: true, source: "stored" as const }),
+				find: () => ({ contextWindow: 100_000 }),
+				hasConfiguredAuth: () => true,
+			},
+		},
+	);
+	for (const [name, params] of [
+		["subagent_spawn", { agent: "worker", task: "Explore" }],
+		["skill_run", { name: "audit" }],
+	] as const) {
+		const started = await tool(mock, name).execute(
+			name,
+			{ ...params, description: "test job" },
+			undefined,
+			undefined,
+			context.ctx,
+		);
+		await waitFor(mock, context, String(started.details.jobId));
+	}
+	assert.deepEqual(
+		requests.map((request) => request.model),
+		[model, model],
+	);
+});
+
 test("falls back to a 200K context window when the registry has none for the child model", async () => {
 	for (const find of [() => undefined, () => ({ contextWindow: 0 })]) {
 		const requests: ChildRequest[] = [];

@@ -268,7 +268,6 @@ export function registerSubagentTools(
 				params.tools !== undefined
 					? resolveTools(params.tools)
 					: (agent?.tools ?? [...DEFAULT_SUBAGENT_TOOLS]);
-			const inherited = resolveChildModel(ctx);
 			const selected = agent
 				? resolveAgentModel(agent.model, modelLookup(ctx))
 				: { model: undefined, limitation: undefined };
@@ -276,7 +275,7 @@ export function registerSubagentTools(
 				params.thinkingLevel ?? agent?.thinkingLevel ?? ctx.thinkingLevel ?? pi.getThinkingLevel(),
 			);
 			const maxTurns = resolveMaxTurns(params.maxTurns ?? DEFAULT_MAX_TURNS);
-			const model = selected.model ?? inherited;
+			const model = selected.model ?? resolveChildModel(ctx);
 			return billedResult(
 				runtime.start({
 					codemode: dependencies.isCodemodeEnabled?.() ?? true,
@@ -327,7 +326,6 @@ export function registerSubagentTools(
 		assertNotNested();
 		// Explicit arguments always win over the skill's declared defaults.
 		const tools = options.tools ?? skillTools(skill);
-		const inherited = resolveChildModel(ctx);
 		const selected = resolveAgentModel(skill.model, modelLookup(ctx));
 		const thinkingLevel = resolveThinkingLevel(
 			options.thinkingLevel ?? skill.thinkingLevel ?? ctx.thinkingLevel ?? pi.getThinkingLevel(),
@@ -337,7 +335,7 @@ export function registerSubagentTools(
 			...(selected.limitation ? [selected.limitation] : []),
 			...skillToolLimitations(skill, options.tools !== undefined),
 		];
-		const model = selected.model ?? inherited;
+		const model = selected.model ?? resolveChildModel(ctx);
 		return runtime.start({
 			codemode: dependencies.isCodemodeEnabled?.() ?? true,
 			task: buildSkillTask(skill, options.args),
