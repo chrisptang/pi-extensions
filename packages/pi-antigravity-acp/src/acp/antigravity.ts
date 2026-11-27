@@ -25,18 +25,29 @@ export function resolveAntigravityAcpLaunch(): AntigravityLaunch {
 		if (executable(managed)) return directOrWrapper(managed, "managed");
 	}
 
-	const userBin = path.join(os.homedir(), ".local", "bin", "agy_acp_server.par");
+	const binDirectory = path.join(os.homedir(), ".local", "bin");
+	const userBin = path.join(binDirectory, "agy_acp_server.par");
 	if (executable(userBin)) return { command: userBin, args: [], source: "user-bin" };
 
-	for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+	const searchPath = (process.env.PATH ?? "").split(path.delimiter);
+	for (const directory of searchPath) {
 		if (!directory) continue;
 		const candidate = path.join(directory, "agy_acp_server.par");
 		if (executable(candidate)) return directOrWrapper(candidate, "path");
 	}
 
+	const cliName = process.platform === "win32" ? "agy.exe" : "agy";
+	for (const directory of [...searchPath, binDirectory]) {
+		if (!path.isAbsolute(directory)) continue;
+		const command = path.join(directory, cliName);
+		if (executable(command)) {
+			return { command, args: ["acp"], source: directory === binDirectory ? "user-bin" : "path" };
+		}
+	}
+
 	throw new AntigravityAcpError(
 		"spawn",
-		"Google Antigravity ACP server is not installed. Install/enable agy ACP or set AGY_ACP_BIN.",
+		"Antigravity ACP not found. Put an ACP-capable agy CLI on PATH or set AGY_ACP_BIN to an ACP server.",
 	);
 }
 

@@ -29,7 +29,7 @@ Try it for one run from the repository root:
 pi -e ./packages/pi-antigravity-acp
 ```
 
-The package declares `src/index.ts` and has no build step. It no longer downloads or updates the Antigravity runtime; install one yourself and select it as described in [Runtime selection](#runtime-selection). Pi extensions run with the Pi process's user permissions, so load only trusted code.
+The package declares `src/index.ts` and has no build step. If your installed `agy` supports `agy acp`, Pi can use it directly. No separate ACP installation or wrapper is needed. See [Runtime selection](#runtime-selection) for the lookup order. Pi extensions run with the Pi process's user permissions, so load only trusted code.
 
 ## 🚀 Quick start
 
@@ -77,6 +77,7 @@ The first match is launched, in this order:
 2. `~/.local/opt/agy-acp/current/agy_acp_server.par` (or `.exe`).
 3. `~/.local/bin/agy_acp_server.par`.
 4. `agy_acp_server.par` on `PATH`.
+5. `agy` (`agy.exe` on Windows) in an absolute `PATH` directory, then in `~/.local/bin`. Pi launches it with the `acp` subcommand.
 
 `AGY_ACP_BIN` may also name a script that runs `agy acp`. Two server families behave differently:
 
