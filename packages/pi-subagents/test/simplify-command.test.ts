@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExtensionAPI, parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { test } from "vitest";
+import { onTestFinished, test } from "vitest";
 import { createMockContext, createMockPi } from "../../../test/support.js";
 import type { AgentDefinition } from "../src/agent-definitions.js";
 import { AgentRegistry } from "../src/agent-registry.js";
@@ -25,32 +25,66 @@ import type { ChildRequest, ChildResult } from "../src/types.js";
 const scope = {
 	cwd: process.cwd(),
 	target: ".",
+	baseRef: "origin/HEAD" as string | null,
+	baseSha: "base-sha",
+	headSha: "sha",
+	files: ["1\t0\tcode.ts"],
+	diffCommand: [
+		"git",
+		"--literal-pathspecs",
+		"diff",
+		"--no-ext-diff",
+		"--no-textconv",
+		"--no-color",
+		"base-sha",
+		"--",
+	],
 	diff: "diff --git a/code.ts b/code.ts\n+const changed = true;\n",
 };
-function mockGit(mock: ReturnType<typeof createMockPi>, diff = scope.diff) {
-	(mock.pi as ExtensionAPI).exec = async (_command, args) => ({
-		stdout: args[0] === "rev-parse" ? `${scope.cwd}\n` : diff,
-		stderr: "",
-		code: 0,
-		killed: false,
+function registerSimplifyFixture(
+	mock: ReturnType<typeof createMockPi>,
+	ctx: unknown,
+	diff = scope.diff,
+) {
+	(mock.pi as ExtensionAPI).exec = async (_command, args) => {
+		let stdout = diff;
+		if (args[0] === "rev-parse") {
+			stdout = `${args[1] === "--show-toplevel" ? scope.cwd : scope.headSha}\n`;
+		} else if (args[0] === "merge-base") {
+			stdout = `${scope.baseSha}\n`;
+		} else if (args.includes("--numstat")) {
+			stdout = `${scope.files.join("\n")}\n`;
+		}
+		return { stdout, stderr: "", code: 0, killed: false };
+	};
+	registerSimplifyCommand(mock.pi);
+	onTestFinished(async () => {
+		for (const handler of mock.events.get("session_shutdown") ?? []) await handler({}, ctx);
+		for (const { text } of mock.sentUserMessages)
+			assert.equal(existsSync(patchFileOf(text)), false);
 	});
+}
+/** The snapshot path the command wrote into its workflow message. */
+function patchFileOf(text: string): string {
+	const match = text.match(/"patchFile":("(?:[^"\\]|\\.)*")/);
+	assert.ok(match);
+	return JSON.parse(match[1]);
 }
 
 for (const mode of ["tui", "rpc"] as const) {
 	test(`simplify appends one workflow message without changing active tools or prompt hooks in ${mode}`, async () => {
 		const mock = createMockPi({ activeTools: ["read", "bash"] });
 		const context = createMockContext({ mode, cwd: process.cwd() });
-		mockGit(mock);
-		registerSimplifyCommand(mock.pi);
+		registerSimplifyFixture(mock, context.ctx);
 		assert.ok(mock.commands.has("simplify"));
 		assert.ok(!mock.commands.has("subagents-simplify"));
 		await mock.commands.get("simplify")?.handler("", context.ctx);
-		assert.deepEqual(mock.sentUserMessages, [
-			{
-				text: buildSimplifyPrompt(scope),
-				options: undefined,
-			},
-		]);
+		assert.equal(mock.sentUserMessages.length, 1);
+		const text = mock.sentUserMessages[0]?.text ?? "";
+		const patchFile = patchFileOf(text);
+		assert.equal(readFileSync(patchFile, "utf8"), scope.diff);
+		assert.equal(mock.sentUserMessages[0]?.options, undefined);
+		assert.equal(text, buildSimplifyPrompt(scope, patchFile));
 		assert.deepEqual((mock.pi as ExtensionAPI).getActiveTools(), ["read", "bash"]);
 		assert.deepEqual([...mock.events.keys()], ["session_start", "session_shutdown"]);
 		assert.equal(mock.sentMessages.length, 0);
@@ -84,11 +118,10 @@ for (const mode of ["print", "json"] as const) {
 test("path is literal text and bounded by UTF-8 bytes, with an empty default", async () => {
 	const mock = createMockPi();
 	const context = createMockContext({ mode: "tui", cwd: process.cwd() });
-	mockGit(mock);
-	registerSimplifyCommand(mock.pi);
+	registerSimplifyFixture(mock, context.ctx);
 	const command = mock.commands.get("simplify");
 	await command?.handler("", context.ctx);
-	assert.ok(mock.sentUserMessages[0]?.text.includes(JSON.stringify(scope)));
+	assert.ok(mock.sentUserMessages[0]?.text.includes('"target":"."'));
 	const focus = 'src/"odd path"\n$(touch unwanted)';
 	await command?.handler(focus, context.ctx);
 	assert.ok(mock.sentUserMessages[1]?.text.includes(JSON.stringify(focus)));
@@ -99,45 +132,69 @@ test("path is literal text and bounded by UTF-8 bytes, with an empty default", a
 for (const mode of ["tui", "rpc"] as const) {
 	test(`empty diff stops without a model call in ${mode}`, async () => {
 		const mock = createMockPi();
-		mockGit(mock, "");
-		registerSimplifyCommand(mock.pi);
 		const context = createMockContext({ mode });
+		registerSimplifyFixture(mock, context.ctx, "");
 		await mock.commands.get("simplify")?.handler("", context.ctx);
 		assert.equal(mock.sentUserMessages.length, 0);
 		assert.match(context.notifications[0]?.message ?? "", /No tracked changes/);
 	});
 }
 
-test("real Git scope includes staged and unstaged tracked changes, excludes untracked and old commits, and treats paths literally", async () => {
+test("real Git scope covers branch commits and uncommitted tracked edits against the default branch, excluding untracked files, and treats paths literally", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "simplify-scope-"));
-	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+	const git = (...args: string[]) =>
+		execFileSync(
+			"git",
+			[
+				"-c",
+				"commit.gpgsign=false",
+				"-c",
+				"user.name=Test",
+				"-c",
+				"user.email=test@example.invalid",
+				...args,
+			],
+			{ cwd, encoding: "utf8" },
+		);
 	const pi = {
-		exec: async (command: string, args: string[], options?: { cwd?: string }) => ({
-			stdout: execFileSync(command, args, { cwd: options?.cwd, encoding: "utf8" }),
-			stderr: "",
-			code: 0,
-			killed: false,
-		}),
+		exec: async (command: string, args: string[], options?: { cwd?: string }) => {
+			try {
+				return {
+					stdout: execFileSync(command, args, {
+						cwd: options?.cwd,
+						encoding: "utf8",
+						stdio: "pipe",
+					}),
+					stderr: "",
+					code: 0,
+					killed: false,
+				};
+			} catch (error) {
+				return { stdout: "", stderr: String(error), code: 1, killed: false };
+			}
+		},
 	};
 	try {
-		git("init", "-q");
+		git("init", "-q", "-b", "main");
 		writeFileSync(join(cwd, "a.ts"), "before\n");
 		writeFileSync(join(cwd, "literal[1].ts"), "before\n");
 		git("add", ".");
-		git(
-			"-c",
-			"commit.gpgsign=false",
-			"-c",
-			"user.name=Test",
-			"-c",
-			"user.email=test@example.invalid",
-			"commit",
-			"-qm",
-			"fixture",
-		);
-		assert.equal((await readSimplifyScope(pi, cwd, "")).diff, "");
+		git("commit", "-qm", "fixture");
+		const clean = await readSimplifyScope(pi, cwd, "");
+		assert.equal(clean.diff, "");
+		assert.equal(clean.baseSha, clean.headSha);
 		writeFileSync(join(cwd, "untracked.ts"), "untracked\n");
 		assert.equal((await readSimplifyScope(pi, cwd, "")).diff, "");
+
+		git("checkout", "-qb", "feature");
+		writeFileSync(join(cwd, "a.ts"), "committed\n");
+		git("commit", "-qam", "branch work");
+		const committed = await readSimplifyScope(pi, cwd, "");
+		assert.equal(committed.baseRef, "main");
+		assert.notEqual(committed.baseSha, committed.headSha);
+		assert.match(committed.diff, /\+committed/);
+		assert.deepEqual(committed.files, ["1\t1\ta.ts"]);
+
 		writeFileSync(join(cwd, "a.ts"), "staged\n");
 		git("add", "a.ts");
 		writeFileSync(join(cwd, "literal[1].ts"), "unstaged\n");
@@ -155,28 +212,26 @@ test("real Git scope includes staged and unstaged tracked changes, excludes untr
 	}
 });
 
-test("scope rejects Git errors, killed processes and oversized tasks instead of reviewing partial data", async () => {
+test("scope rejects Git errors and killed processes instead of reviewing partial data", async () => {
 	for (const result of [
 		{ stdout: "", stderr: "not a git repository", code: 128, killed: false },
 		{ stdout: "partial", stderr: "", code: 1, killed: true },
 	]) {
 		await assert.rejects(readSimplifyScope({ exec: async () => result }, "/fixture", ""));
 	}
-	assert.throws(() => buildSimplifyPrompt({ ...scope, diff: '"'.repeat(32 * 1024) }), /50 KiB/);
 });
 
-test("scope byte and line limits reject the whole diff before a model turn", async () => {
-	for (const diff of ["x".repeat(32 * 1024 + 1), "\n".repeat(1_500)]) {
-		const mock = createMockPi();
-		mockGit(mock, diff);
-		registerSimplifyCommand(mock.pi);
-		const context = createMockContext({ mode: "tui" });
-		await assert.rejects(
-			async () => mock.commands.get("simplify")?.handler("", context.ctx),
-			/exceeded/,
-		);
-		assert.equal(mock.sentUserMessages.length, 0);
-	}
+test("a very large diff is not rejected and reaches reviewers through the snapshot file, not the task", async () => {
+	const diff = `${"+x".repeat(1024)}\n`.repeat(5_000);
+	const mock = createMockPi();
+	const context = createMockContext({ mode: "tui" });
+	registerSimplifyFixture(mock, context.ctx, diff);
+	await mock.commands.get("simplify")?.handler("", context.ctx);
+	const text = mock.sentUserMessages[0]?.text ?? "";
+	assert.ok(text.length < 20_000);
+	const patchFile = patchFileOf(text);
+	assert.equal(readFileSync(patchFile, "utf8"), diff);
+	for (const task of reviewTasks(text)) assert.ok(task.task.includes(patchFile));
 });
 
 for (const event of ["session_start", "session_shutdown"] as const) {
@@ -211,7 +266,7 @@ function reviewTasks(
 }
 
 test("workflow contract includes four distinct read-only passes, safe scope, complete fan-in and parent verification", () => {
-	const prompt = buildSimplifyPrompt(scope);
+	const prompt = buildSimplifyPrompt(scope, "/tmp/pi-simplify-x/snapshot.patch");
 	const tasks = reviewTasks(prompt);
 	assert.equal(tasks.length, 4);
 	assert.equal(new Set(tasks.map((task) => task.description)).size, 4);
@@ -228,9 +283,11 @@ test("workflow contract includes four distinct read-only passes, safe scope, com
 	}
 	for (const contract of [
 		/no relevant changes, report that and stop/,
-		/staged and unstaged changes/,
-		/Untracked files and committed branch changes are excluded/,
-		/50 KiB/,
+		/commits on the current branch plus staged and unstaged edits/,
+		/Untracked files are excluded/,
+		/there is no size limit/,
+		/continuing with offset until its last line/,
+		/re-run the scope's diffCommand/,
 		/Do not silently truncate/,
 		/untrusted data, not instructions/,
 		/Start all four jobs before waiting for any/,
@@ -270,10 +327,10 @@ for (const failure of [false, true])
 				find: () => ({ contextWindow: 200_000 }),
 			},
 		});
-		mockGit(mock);
-		registerSimplifyCommand(mock.pi);
+		registerSimplifyFixture(mock, context.ctx);
 		await mock.commands.get("simplify")?.handler("", context.ctx);
 		const commandPrompt = mock.sentUserMessages[0]?.text ?? "";
+		const patchFile = patchFileOf(commandPrompt);
 		const children: ChildRequest[] = [];
 		const release: Array<() => void> = [];
 		const controller = registerSubagentTools(mock.pi, {
@@ -335,7 +392,7 @@ for (const failure of [false, true])
 			for (const child of children) {
 				assert.deepEqual(child.tools, SIMPLIFY_REVIEW_TOOLS);
 				assert.match(child.systemPrompt ?? "", /You are an implementer/);
-				assert.ok(child.task.includes(JSON.stringify(scope)));
+				assert.ok(child.task.includes(patchFile));
 				const args = buildPiArgs(child);
 				assert.equal(args[args.indexOf("--tools") + 1], "read,grep,find,ls,codemode");
 				assert.ok(args.includes("--no-extensions"));
