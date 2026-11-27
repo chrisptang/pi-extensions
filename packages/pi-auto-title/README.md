@@ -12,7 +12,7 @@ Pi defaults to un-named sessions that fall back to raw message previews. `pi-aut
 - **Model Alias Integration**: Defaults to resolving the `haiku` alias from `~/.pi/agent/model-alias.json`, with robust multi-tier fallback (catalog search, fast models, or current model).
 - **Silent & Non-intrusive**: Executes asynchronously during idle boundaries (`agent_settled`), updating the UI title bar and session list without success toasts.
 - **Manual Intent Respected**: Background naming never overwrites user-specified names set via `--name`, `/name`, or RPC.
-- **Compact & Prompt-Cache Safe**: Uses the first two user/assistant turns, capped at 500 characters per role per turn with explicit role labels and tool outputs omitted; does not inject synthetic messages into the conversation history.
+- **Compact & Prompt-Cache Safe**: Uses up to the most recent 20 user/assistant turns, capped at 500 characters per role per turn with explicit role labels and tool outputs omitted; does not inject synthetic messages into the conversation history.
 - **Custom Title Prompt**: Reads your Markdown system prompt from user or trusted project settings, falling back to the built-in task-focused prompt.
 - **On-demand Regeneration**: Force generate or manually set titles anytime via `/auto-title`.
 

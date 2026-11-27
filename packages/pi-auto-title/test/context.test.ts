@@ -70,21 +70,21 @@ test("extractCompactTurns groups user and assistant messages into rounds", () =>
 	assert.equal(turns[1].assistantText, "Yes, we can plug in a Redis backend.");
 });
 
-test("buildTitleGenerationContext formats up to maxTurns and truncates", () => {
+test("buildTitleGenerationContext keeps the most recent maxTurns turns with original turn numbers", () => {
 	const entries = [
 		{
 			type: "message",
 			id: "m1",
 			parentId: null,
 			timestamp: "2026-10-01T00:00:01Z",
-			message: { role: "user", content: "Question 1" },
+			message: { role: "user", content: "Question 1 should be dropped" },
 		},
 		{
 			type: "message",
 			id: "m2",
 			parentId: "m1",
 			timestamp: "2026-10-01T00:00:02Z",
-			message: { role: "assistant", content: "Answer 1" },
+			message: { role: "assistant", content: "Answer 1 should be dropped" },
 		},
 		{
 			type: "message",
@@ -105,16 +105,50 @@ test("buildTitleGenerationContext formats up to maxTurns and truncates", () => {
 			id: "m5",
 			parentId: "m4",
 			timestamp: "2026-10-01T00:00:05Z",
-			message: { role: "user", content: "Question 3 should be ignored" },
+			message: { role: "user", content: "Question 3" },
 		},
 	];
 
 	const contextText = buildTitleGenerationContext(entries as unknown as SessionEntry[], {
 		maxTurns: 2,
 	});
-	assert.ok(contextText.includes("User (Turn 1): Question 1"));
-	assert.ok(contextText.includes("Assistant (Turn 1): Answer 1"));
+	assert.ok(!contextText.includes("Question 1"));
+	assert.ok(!contextText.includes("Answer 1"));
 	assert.ok(contextText.includes("User (Turn 2): Question 2"));
 	assert.ok(contextText.includes("Assistant (Turn 2): Answer 2"));
-	assert.ok(!contextText.includes("Question 3"));
+	assert.ok(contextText.includes("User (Turn 3): Question 3"));
+	assert.equal(
+		buildTitleGenerationContext(entries as unknown as SessionEntry[], { maxTurns: 0 }),
+		"",
+	);
+});
+
+test("buildTitleGenerationContext defaults to the most recent 20 turns", () => {
+	const entries = Array.from({ length: 25 }, (_, index) => {
+		const turn = index + 1;
+		return [
+			{
+				type: "message",
+				id: `u${turn}`,
+				parentId: null,
+				timestamp: "2026-10-01T00:00:01Z",
+				message: { role: "user", content: `User prompt ${turn}` },
+			},
+			{
+				type: "message",
+				id: `a${turn}`,
+				parentId: null,
+				timestamp: "2026-10-01T00:00:02Z",
+				message: { role: "assistant", content: `Assistant reply ${turn}` },
+			},
+		];
+	}).flat() as unknown as SessionEntry[];
+
+	const contextText = buildTitleGenerationContext(entries);
+	assert.ok(!contextText.includes("User (Turn 5):"));
+	assert.ok(!contextText.includes("Assistant (Turn 5):"));
+	assert.ok(contextText.includes("User (Turn 6): User prompt 6"));
+	assert.ok(contextText.includes("Assistant (Turn 6): Assistant reply 6"));
+	assert.ok(contextText.includes("User (Turn 25): User prompt 25"));
+	assert.ok(contextText.includes("Assistant (Turn 25): Assistant reply 25"));
 });

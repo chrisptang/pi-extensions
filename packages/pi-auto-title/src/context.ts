@@ -79,21 +79,25 @@ export interface FormatContextOptions {
 }
 
 /**
- * Builds a compact summary string of the first 1-2 turns for title generation.
+ * Builds a compact summary string of up to the most recent `maxTurns` turns for title generation.
  */
 export function buildTitleGenerationContext(
 	entries: readonly SessionEntry[],
 	options: FormatContextOptions = {},
 ): string {
-	const { maxTurns = 2 } = options;
+	const { maxTurns = 20 } = options;
+	if (maxTurns <= 0) return "";
 
-	const turns = extractCompactTurns(entries).slice(0, maxTurns);
-	if (turns.length === 0) return "";
+	const allTurns = extractCompactTurns(entries);
+	if (allTurns.length === 0) return "";
+
+	const startIndex = Math.max(0, allTurns.length - maxTurns);
+	const turns = allTurns.slice(startIndex);
 
 	const lines: string[] = [];
 
 	turns.forEach((turn, idx) => {
-		const turnNum = idx + 1;
+		const turnNum = startIndex + idx + 1;
 
 		const userSnippet =
 			turn.userText.length > 500 ? `${turn.userText.slice(0, 500)}...` : turn.userText;
