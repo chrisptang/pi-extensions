@@ -106,7 +106,10 @@ for await (const line of rl) {
 			id,
 			result: {
 				protocolVersion: 1,
-				agentInfo: { name: "fake-gemini", version: "1.0.0" },
+				agentInfo: {
+					name: scenario?.startsWith("cli-login") ? "Antigravity ACP Server" : "fake-gemini",
+					version: "1.0.0",
+				},
 				authMethods: [
 					{ id: "oauth-personal", name: "Log in with Google" },
 					{ id: "api", name: "Gemini API key", _meta: { "api-key": { provider: "google" } } },
@@ -174,6 +177,10 @@ for await (const line of rl) {
 		}
 		send({ jsonrpc: "2.0", id, result: {} });
 	} else if (method === "session/new") {
+		if (scenario === "cli-login-expired") {
+			send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Authentication required" } });
+			continue;
+		}
 		if (scenario === "session-timeout") continue;
 		if (scenario === "internal-error") {
 			send({

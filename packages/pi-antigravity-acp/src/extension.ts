@@ -10,6 +10,7 @@ import { errorMessage } from "./acp/errors.js";
 import { resolveAntigravityAcpEntry } from "./acp/process.js";
 import { inspectRuntimeSetup } from "./acp/runtime-check.js";
 import type { AntigravityQuotaSnapshot } from "./acp/usage-quota.js";
+import { readCliLogin } from "./auth.js";
 import { completeAntigravityArguments } from "./command-completions.js";
 import {
 	isPermissionMode,
@@ -138,7 +139,7 @@ export function registerAntigravityAcp(
 			if (command === "logout" || command === "account" || command === "switch-account") {
 				await runtime.logout();
 				ctx.ui.notify(
-					"Cleared this Pi profile's Google login and saved ACP sessions. Use /logout to remove the Pi sign-in record, or /login antigravity-acp to choose another account.",
+					"Cleared this Pi profile's Google login and saved ACP sessions. Use /logout to remove the Pi sign-in record.",
 					"info",
 				);
 				return;
@@ -225,6 +226,7 @@ export function registerAntigravityAcp(
 				entry = error instanceof Error ? error.message : String(error);
 			}
 			const snapshot = await runtime.snapshot(verbose);
+			const cliLogin = readCliLogin();
 			const auth = runtime.inspectLocalAuth();
 			const setup = inspectRuntimeSetup();
 			ctx.ui.notify(
@@ -232,8 +234,8 @@ export function registerAntigravityAcp(
 					`Antigravity ACP provider ${PACKAGE_VERSION}`,
 					`Runtime: ${setup.launch ? `${setup.launch.source} (${setup.launch.command})` : "not found"}; ACP SDK ${ACP_SDK_VERSION}, protocol ${ACP_PROTOCOL_VERSION}`,
 					`Antigravity server: ${entry}`,
-					`Authentication: ${auth.status}${auth.authType ? ` (${auth.authType})` : ""}`,
-					`Credential storage (preflight): ${describeCredentialStorage({ env: providerAcpEnvironment() })}`,
+					`Authentication: ${cliLogin ? "agy account linked" : `${auth.status}${auth.authType ? ` (${auth.authType})` : ""}`}`,
+					`Credential storage (preflight): ${cliLogin ? "managed by agy" : describeCredentialStorage({ env: providerAcpEnvironment() })}`,
 					`Requested permission mode: ${permissionModeLabel(snapshot.permissionMode)}`,
 					`Tool activity mode: ${snapshot.toolActivityMode}`,
 					`Active bindings: ${snapshot.bindings}`,

@@ -10,8 +10,12 @@ interface InitializeLike {
 // initialize. Trust that build by identity; any server that does advertise capabilities is believed.
 const AGY_CLI_ACP_NAME = "Antigravity ACP Server";
 
+export function isAgyCli(initialize: InitializeLike): boolean {
+	return initialize.agentInfo?.name === AGY_CLI_ACP_NAME;
+}
+
 export function supportsMcpHttp(initialize: InitializeLike): boolean {
 	const capabilities = initialize.agentCapabilities?.mcpCapabilities;
 	if (capabilities !== undefined && capabilities !== null) return capabilities.http === true;
-	return initialize.agentInfo?.name === AGY_CLI_ACP_NAME;
+	return isAgyCli(initialize);
 }

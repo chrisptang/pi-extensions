@@ -9,7 +9,7 @@ import type {
 } from "@earendil-works/pi-ai";
 
 import { AntigravityAcpError } from "./acp/errors.js";
-import { hasSavedGoogleLogin, isGoogleLoginMarker, newGoogleLoginMarker } from "./auth.js";
+import { hasSavedGoogleLogin, isGoogleLoginMarker } from "./auth.js";
 import {
 	FALLBACK_MODELS,
 	modelForAcpStream,
@@ -37,7 +37,7 @@ export function createAntigravityProvider(
 				loginLabel: "Sign in with Google",
 				async login(interaction) {
 					interaction.notify({ type: "progress", message: "Starting Antigravity Google login…" });
-					await runtime.loginGoogle(
+					const marker = await runtime.loginGoogle(
 						interaction.signal,
 						(message) => interaction.notify({ type: "progress", message }),
 						{
@@ -57,7 +57,6 @@ export function createAntigravityProvider(
 								}),
 						},
 					);
-					const marker = newGoogleLoginMarker();
 					return {
 						type: "oauth",
 						// The marker identifies the login without copying Google's tokens into Pi's auth store.
@@ -153,7 +152,7 @@ export function createAntigravityProvider(
 }
 
 function savedGoogleLogin(marker: string): string {
-	if (!isGoogleLoginMarker(marker) || !hasSavedGoogleLogin()) {
+	if (!isGoogleLoginMarker(marker) || !hasSavedGoogleLogin(marker)) {
 		throw new AntigravityAcpError(
 			"auth",
 			"No saved Google login for this Pi profile. Run /login antigravity-acp.",

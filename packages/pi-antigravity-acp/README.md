@@ -67,7 +67,9 @@ Settings live in `~/.pi/agent/pi-antigravity-acp.json` (the Pi agent directory),
 
 A missing file means defaults. Invalid values fall back to defaults, and a malformed file blocks saves instead of being overwritten. Unknown fields are preserved. Writes are atomic and private (`0600`). If the file does not exist, the previous provider file `~/.pi/agent/antigravity-acp-provider/config.json` is read as a fallback and never modified.
 
-Credentials, saved sessions, and the Antigravity home stay under `~/.pi/agent/antigravity-acp-provider/`, so an existing login keeps working. Session-affecting changes apply to the next turn; `/reload` re-reads the file.
+With `agy acp`, Pi uses the Google account managed by `agy`. Login checks that a fresh ACP process can open a session without signing in again. Pi stores a profile-local link, not the Google token. `/antigravity-acp logout` removes the link without signing `agy` out. To switch accounts, switch in `agy` and run `/login antigravity-acp` again.
+
+With the standalone ACP server, credentials, saved sessions, and the Antigravity home stay under `~/.pi/agent/antigravity-acp-provider/`, so an existing login keeps working. Session-affecting changes apply to the next turn; `/reload` re-reads the file.
 
 ### Runtime selection
 
