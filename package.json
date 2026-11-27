@@ -10,6 +10,7 @@
 	"pi": {
 		"extensions": [
 			"./packages/pi-accounts/src/index.ts",
+			"./packages/pi-antigravity-acp/src/index.ts",
 			"./packages/pi-analytics/src/index.ts",
 			"./packages/pi-auto-title/src/index.ts",
 			"./packages/pi-btw/src/index.ts",

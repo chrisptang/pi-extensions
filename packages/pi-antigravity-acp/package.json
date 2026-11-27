@@ -1,0 +1,58 @@
+{
+	"name": "@chrisptang/pi-antigravity-acp",
+	"version": "0.1.0",
+	"description": "Pi provider that runs Google Antigravity through its ACP server, with permission modes and Pi tool bridging.",
+	"type": "module",
+	"license": "MIT",
+	"private": true,
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"pi",
+		"antigravity",
+		"agy",
+		"acp",
+		"agent-client-protocol",
+		"provider"
+	],
+	"files": [
+		"src",
+		"README.md",
+		"LICENSE"
+	],
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		]
+	},
+	"scripts": {
+		"check": "biome check . && npm run typecheck",
+		"format": "biome check --write .",
+		"typecheck": "tsc --noEmit"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
+	},
+	"dependencies": {
+		"@agentclientprotocol/sdk": "2.8.0",
+		"@modelcontextprotocol/sdk": "1.32.2",
+		"proper-lockfile": "4.1.2",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.5.11",
+		"@earendil-works/pi-ai": "1.1.0",
+		"@earendil-works/pi-coding-agent": "1.1.0",
+		"@types/node": "26.4.1",
+		"@types/proper-lockfile": "4.1.4",
+		"typebox": "1.3.25",
+		"typescript": "7.0.2"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/chrisptang/pi-extensions",
+		"directory": "packages/pi-antigravity-acp"
+	}
+}
