@@ -482,7 +482,10 @@ function jobLines(job: PanelJob): JobLine[] {
  * activity log below shows the tools that were actually used instead.
  */
 function costLine(job: PanelJob): string {
-	return [sanitizeLabel(job.model), `ctx ${contextText(job)}`, formatSpend(job.usage)].join(" · ");
+	const fields = [sanitizeLabel(job.model)];
+	if (job.ttftSeconds !== undefined) fields.push(`TTFT ${job.ttftSeconds.toFixed(2)}s`);
+	if (job.tokensPerSecond !== undefined) fields.push(`${job.tokensPerSecond.toFixed(1)} t/s`);
+	return [...fields, `ctx ${contextText(job)}`, formatSpend(job.usage)].join(" · ");
 }
 
 /** `49k/1.0m 4.9%`, or just the tokens when the model's window is unknown. */

@@ -79,7 +79,8 @@ test("buildPiArgs isolates the RPC child and grants only its selected work tools
 test("disabling codemode preserves the selected tools, including an empty selection", () => {
 	for (const tools of [["read", "grep"], ["read", "bash", "edit", "read"], []]) {
 		const args = buildPiArgs(childRequest({ tools, codemode: false }));
-		assert.equal(args.includes("-e"), false);
+		assert.equal(args.includes("builtin:codemode"), false);
+		assert.match(args[args.indexOf("-e") + 1] ?? "", /[/\\\\]child-speed\.ts$/u);
 		assert.equal(args[args.indexOf("--tools") + 1], [...new Set(tools)].join(","));
 	}
 });
@@ -100,11 +101,11 @@ test("a child is launched without any way to spawn a grandchild", () => {
 	// Nesting is blocked by what the child process holds, not only by the depth
 	// guard in the spawn tool, which a child with `bash` could unset.
 	const args = buildPiArgs(childRequest());
-	// Only the core codemode extension is loaded, never the subagent runtime.
+	// Only core codemode and the tool-free timing observer are loaded.
 	assert.ok(args.includes("--no-extensions"));
 	assert.deepEqual(
 		args.filter((_, index) => args[index - 1] === "-e"),
-		["builtin:codemode"],
+		["builtin:codemode", path.resolve("packages/pi-subagents/src/child-speed.ts")],
 	);
 
 	// A child holds no subagent tool whatsoever: there is no channel back to the
@@ -1065,6 +1066,32 @@ async function handle(command) {
 	// poisoning the job's running total.
 	assert.deepEqual(usage, [
 		{ input: 100, output: 20, cacheRead: 900, cacheWrite: 50, contextTokens: 1_070, cost: 0 },
+	]);
+});
+
+test("child RPC forwards only measured, numeric speed statuses", async () => {
+	installFakePi(`
+async function handle(command) {
+  if (command.type !== "prompt") return;
+  respond(command);
+  for (const [statusKey, statusText] of [["pi-subagents:ttft-seconds", "0.25"], ["other", "1"], ["pi-subagents:ttft-seconds", " "], ["pi-subagents:tokens-per-second", "not a number"], ["pi-subagents:tokens-per-second", "0"]]) {
+    event({ type: "extension_ui_request", method: "setStatus", statusKey, statusText });
+  }
+  event(message("done"));
+  event({ type: "agent_settled" });
+}`);
+	const speed: ChildActivity[] = [];
+	const result = await runChild(
+		childRequest({
+			onActivity: (event) => {
+				if (event.type === "speed") speed.push(event);
+			},
+		}),
+	);
+	assert.equal(result.state, "completed");
+	assert.deepEqual(speed, [
+		{ type: "speed", metric: "ttftSeconds", value: 0.25 },
+		{ type: "speed", metric: "tokensPerSecond", value: 0 },
 	]);
 });
 

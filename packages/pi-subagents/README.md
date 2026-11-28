@@ -500,7 +500,9 @@ The log shows the newest event at the top; scroll down for older events and retu
 ╰─ ↑↓ scroll  PgUp/PgDn page  ←→ job  k terminate  esc back ─────────╯
 ```
 
-The second line is the job's running cost: the model the child actually runs, how full its context is against that model's window, the share of its prompt tokens the provider served from cache, its prompt and output token totals, and what it has cost so far.
+The second line shows the job's model performance and spend. TTFT is the average time from a model request to its first text, thinking, or tool-call content. Throughput (t/s) divides output tokens from successful, timed responses by their combined request time, excluding tool execution. Each metric appears once measured.
+
+The same line shows: the model the child actually runs, how full its context is against that model's window, the share of its prompt tokens the provider served from cache, its prompt and output token totals, and what it has cost so far.
 Token counts come from the child's own responses, so they stay `—` until its first one returns, and context size is the latest reading rather than a sum.
 The tool list the child was granted is fixed at spawn and says nothing about the run, so the activity log below shows the tools it actually used instead.
 
@@ -609,7 +611,7 @@ Credentials must be available independently to the child through Pi's stored cre
 
 Only the main session can create jobs, and a child cannot reach the parent. Both follow from the same fact, enforced structurally rather than by instruction.
 
-Children are launched with `--no-extensions`. When codemode is enabled, only `-e builtin:codemode` is added explicitly. The extension defining `subagent_spawn`, `skill_run`, `subagent_cancel`, `subagent_inspect`, `subagent_wait`, and `subagent_tail` is never loaded in a child process.
+Children are launched with `--no-extensions`. Each child explicitly loads a package-owned timing observer that registers no tools. When codemode is enabled, it also loads `-e builtin:codemode`. The extension defining `subagent_spawn`, `skill_run`, `subagent_cancel`, `subagent_inspect`, `subagent_wait`, and `subagent_tail` is never loaded in a child process.
 
 The `tools` list is an allowlist of the eight core work tools — `read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, and `ls`.
 No `subagent_*` name is among them, so none can be requested for a child, and an agent definition that names one has it dropped with a diagnostic rather than honoured.

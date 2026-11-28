@@ -352,6 +352,8 @@ test("a job records what its child spends and the panel reports it", async () =>
 			cost: 0.002,
 		},
 	});
+	report?.({ type: "speed", metric: "ttftSeconds", value: 0.125 });
+	report?.({ type: "speed", metric: "tokensPerSecond", value: 29.94 });
 	const job = runtimeOf(mock)
 		.panelJobs()
 		.find((candidate) => candidate.jobId === jobId);
@@ -368,10 +370,10 @@ test("a job records what its child spends and the panel reports it", async () =>
 	// before the spawn; the child only reports how many tokens it sent.
 	assert.equal(job?.model, "test-provider/test-model");
 	assert.equal(job?.contextWindow, 200_000);
-	const detail = renderDetailView(job as PanelJob, identityTheme(), 100, 10, undefined);
+	const detail = renderDetailView(job as PanelJob, identityTheme(), 140, 10, undefined);
 	assert.match(
 		detail[2] ?? "",
-		/^│ test-provider\/test-model · ctx 1\.1k\/200k 0\.5% · cache 49\.3% · in 2\.0k · out 30 · \$0\.012/u,
+		/^│ test-provider\/test-model · TTFT 0\.13s · 29\.9 t\/s · ctx 1\.1k\/200k 0\.5% · cache 49\.3% · in 2\.0k · out 30 · \$0\.012/u,
 	);
 	release?.();
 });

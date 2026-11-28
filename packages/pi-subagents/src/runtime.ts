@@ -8,6 +8,7 @@ import {
 	type ChildActivity,
 	type ChildRequest,
 	type ChildResult,
+	type ChildSpeed,
 	type ChildUsage,
 	type JobSummary,
 	type SubagentJobState,
@@ -23,7 +24,7 @@ interface StopRequest {
 	deliver: boolean;
 }
 
-interface InternalJob extends JobSummary {
+interface InternalJob extends JobSummary, ChildSpeed {
 	controller: AbortController;
 	tools: string[];
 	model: string;
@@ -83,7 +84,7 @@ export interface CompletionDetails {
 	usage: BilledUsage;
 }
 
-export interface PanelJob {
+export interface PanelJob extends ChildSpeed {
 	jobId: string;
 	agent?: string;
 	description?: string;
@@ -230,6 +231,8 @@ export class SubagentRuntime {
 				model: job.model,
 				...(job.contextWindow !== undefined ? { contextWindow: job.contextWindow } : {}),
 				usage: { ...job.usage },
+				ttftSeconds: job.ttftSeconds,
+				tokensPerSecond: job.tokensPerSecond,
 				...(job.error ? { error: job.error } : {}),
 				limitations: [...job.limitations],
 				droppedEvents: job.activity.droppedCount,
@@ -437,6 +440,9 @@ export class SubagentRuntime {
 				break;
 			case "notice":
 				job.activity.notice(activity.text, at);
+				break;
+			case "speed":
+				job[activity.metric] = activity.value;
 				break;
 			case "usage":
 				accumulateUsage(job.usage, activity.usage);
