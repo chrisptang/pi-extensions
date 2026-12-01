@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { agentDirectories } from "./agent-definitions.js";
@@ -380,87 +381,131 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
 
 export interface SeedResult {
 	created: string[];
-	/** Files whose contents were replaced because the shipped definition changed. */
+	/** Files upgraded from a confirmed pristine definition. */
 	updated: string[];
-	/** Backups written before an overwrite, parallel to `updated`. */
-	backups: string[];
 	diagnostics: string[];
 }
 
-/**
- * Write the built-in definitions into the Pi agent directory on every load.
- *
- * The built-ins are owned by the extension, so an upgrade always delivers the
- * current definition: a file whose contents differ from what is shipped is
- * rewritten, including one the user edited. Customization belongs in a
- * differently named definition, which is never touched.
- *
- * An overwrite is not silent. The previous contents are copied to
- * `<name>.md.bak` first and the replacement is reported as a diagnostic, so a
- * user who had edited the file learns where their version went. The backup path
- * is stable rather than timestamped: it holds the contents displaced by the most
- * recent upgrade, and does not accumulate a file per load.
- */
+/** Install missing definitions and upgrade only files that match their last seeded bytes. */
 export function seedBuiltinAgents(directory?: string): SeedResult {
-	const target = directory ?? agentDirectories()[0].directory;
-	const created: string[] = [];
-	const updated: string[] = [];
-	const backups: string[] = [];
-	const diagnostics: string[] = [];
+	const target = path.resolve(directory ?? agentDirectories()[0].directory);
+	const result: SeedResult = { created: [], updated: [], diagnostics: [] };
 	try {
 		fs.mkdirSync(target, { recursive: true });
 	} catch (error) {
-		return {
-			created,
-			updated,
-			backups,
-			diagnostics: [`Cannot create agent directory ${target}: ${text(error)}`],
-		};
+		result.diagnostics.push(`Cannot create agent directory ${target}: ${text(error)}`);
+		return result;
 	}
+
 	for (const agent of BUILTIN_AGENTS) {
 		const file = path.join(target, `${agent.name}.md`);
-		const existing = read(file);
-		// Rewriting an identical file would churn its mtime on every load for nothing.
-		if (existing === agent.content) continue;
-		// Back up before the write, so a failed backup stops us clobbering the user's file.
-		let backup: string | undefined;
-		if (existing !== undefined) {
-			backup = `${file}.bak`;
-			try {
-				fs.writeFileSync(backup, existing, "utf8");
-			} catch (error) {
-				diagnostics.push(
-					`Cannot back up agent ${file} to ${backup}: ${text(error)}; leaving it untouched.`,
-				);
+		const baselineFile = path.join(target, `.${agent.name}.md.sha256`);
+		const template = Buffer.from(agent.content);
+		const digest = sha256(template);
+		const baselineBytes = Buffer.from(`${digest}\n`);
+		try {
+			const existing = read(file);
+			if (!existing) {
+				fs.writeFileSync(file, template, { flag: "wx" });
+				result.created.push(file);
+			}
+
+			const baseline = read(baselineFile);
+			if (!baseline) {
+				if (!existing || existing.bytes.equals(template)) {
+					fs.writeFileSync(baselineFile, baselineBytes, { flag: "wx" });
+				}
 				continue;
 			}
-		}
-		try {
-			fs.writeFileSync(file, agent.content, "utf8");
+			const previousDigest = baseline.bytes.toString("utf8").replace(/\n$/u, "");
+			if (!/^[a-f0-9]{64}$/u.test(previousDigest)) {
+				throw new Error(`Invalid SHA-256 baseline: ${baselineFile}`);
+			}
+
+			if (!existing) {
+				if (previousDigest !== digest) replace(baselineFile, baselineBytes, baseline);
+				continue;
+			}
+			if (existing.bytes.equals(template) || sha256(existing.bytes) !== previousDigest) continue;
+
+			withStagedFile(file, template, existing.mode, (temporary) => {
+				// Stage the template first; a failed baseline write must leave it untouched.
+				assertUnchanged(file, existing.bytes);
+				replace(baselineFile, baselineBytes, baseline);
+				try {
+					assertUnchanged(file, existing.bytes);
+					fs.renameSync(temporary, file);
+				} catch (error) {
+					try {
+						replace(baselineFile, baseline.bytes, { bytes: baselineBytes, mode: baseline.mode });
+					} catch (restoreError) {
+						result.diagnostics.push(
+							`Cannot restore baseline ${baselineFile}: ${text(restoreError)}`,
+						);
+					}
+					throw error;
+				}
+			});
+			result.updated.push(file);
+			result.diagnostics.push(`Updated built-in agent ${file} to the shipped definition.`);
 		} catch (error) {
-			diagnostics.push(`Cannot write agent ${file}: ${text(error)}`);
-			continue;
-		}
-		if (backup === undefined) {
-			created.push(file);
-		} else {
-			updated.push(file);
-			backups.push(backup);
-			diagnostics.push(
-				`Replaced built-in agent ${file} with the shipped definition; the previous contents are in ${backup}.`,
-			);
+			result.diagnostics.push(`Cannot seed built-in agent ${file}: ${text(error)}`);
 		}
 	}
-	return { created, updated, backups, diagnostics };
+	return result;
 }
 
-/** Undefined for a missing file, so a first install is told apart from an upgrade. */
-function read(file: string): string | undefined {
+interface FileSnapshot {
+	bytes: Buffer;
+	mode: number;
+}
+
+function read(file: string): FileSnapshot | undefined {
+	let stat: fs.Stats;
 	try {
-		return fs.readFileSync(file, "utf8");
-	} catch {
-		return undefined;
+		stat = fs.lstatSync(file);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
 	}
+	if (!stat.isFile()) throw new Error(`Not a regular file: ${file}`);
+	return { bytes: fs.readFileSync(file), mode: stat.mode & 0o777 };
+}
+
+function assertUnchanged(file: string, bytes: Buffer): void {
+	if (!read(file)?.bytes.equals(bytes)) throw new Error(`File changed during seeding: ${file}`);
+}
+
+function replace(file: string, bytes: Buffer, previous: FileSnapshot): void {
+	withStagedFile(file, bytes, previous.mode, (temporary) => {
+		assertUnchanged(file, previous.bytes);
+		fs.renameSync(temporary, file);
+	});
+}
+
+function withStagedFile(
+	file: string,
+	bytes: Buffer,
+	mode: number,
+	publish: (temporary: string) => void,
+): void {
+	const temporary = path.join(path.dirname(file), `.${randomUUID()}.tmp`);
+	const fd = fs.openSync(temporary, "wx", mode);
+	try {
+		try {
+			fs.writeFileSync(fd, bytes);
+		} finally {
+			fs.closeSync(fd);
+		}
+		publish(temporary);
+	} catch (error) {
+		fs.rmSync(temporary, { force: true });
+		throw error;
+	}
+}
+
+function sha256(bytes: Buffer): string {
+	return createHash("sha256").update(bytes).digest("hex");
 }
 
 function text(error: unknown): string {

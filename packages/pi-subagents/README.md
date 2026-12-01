@@ -25,7 +25,7 @@ This shapes the design rather than just the documentation. Jobs are one-way so t
 - Runs each job in an isolated Pi child process and returns its job ID immediately.
 - Tells the model to do the work itself by default, and names the three cases where a job is worth its cost.
 - Uses the task to define the child's specialization and the tool list to limit its capabilities.
-- Ships three built-in agent definitions — `explorer`, `builder`, and the main-session `architect` — seeded into `~/.pi/agent/agents/` and kept current on every load.
+- Ships editable `explorer`, `builder`, and main-session `architect` definitions in `~/.pi/agent/agents/`.
 - Runs the main session as a `role: main` definition through `--agent <name>` or `mainAgent` in `~/.pi/agent/subagents.json`, so the session itself gets a persona, model, and thinking level.
 - Runs a skill inside a subagent through `skill_run`, keeping its instructions and intermediate work out of the main session.
 - Routes a user's `/skill:<name>` into a subagent when the skill declares Claude Code's `content: fork`, so the skill's steps never enter the main session.
@@ -273,7 +273,7 @@ So a skill can name an agent the session never advertised, without every definit
 
 ### Built-in agents
 
-The extension writes `explorer.md`, `builder.md`, and `architect.md` into `~/.pi/agent/agents/`, keeping them current on every load.
+On load, the extension creates any missing `explorer.md`, `builder.md`, or `architect.md` in `~/.pi/agent/agents/`.
 
 | Agent | Role | Model | Tools | Purpose |
 | --- | --- | --- | --- | --- |
@@ -285,15 +285,9 @@ The extension writes `explorer.md`, `builder.md`, and `architect.md` into `~/.pi
 
 `explorer` holds `bash` so the full read-only shell toolbox — `rg`, `sed -n`, `tree`, `git log` — is available to it; its body, not the tool list, is what keeps it read-only.
 
-The built-ins are owned by the extension, so every load rewrites a file whose contents differ from the shipped definition and an upgrade always delivers the current prompt.
-A file that already matches is left alone, so repeated loads do not churn it.
+Edit a built-in in place. Reloads and upgrades preserve your edits. The extension records the checksum of each installed template in `.<name>.md.sha256` beside it. An upgrade replaces a definition only while it still matches that recorded template. On migration from an older installation without checksums, exact matches to the current templates are adopted; other files are left alone.
 
-That means edits to `explorer.md` and `builder.md` are replaced on the next upgrade.
-The replacement is not silent: the previous contents are copied to `explorer.md.bak` next to the file, and `/agents` reports what was replaced and where the backup went.
-The backup is a single stable path holding the most recently displaced version, so it does not accumulate a file per load, and a `.bak` is never loaded as a definition.
-If the backup cannot be written, the file is left untouched rather than clobbered.
-
-To customize, copy one to a new name — `my-explorer.md` — and spawn that instead; seeding only ever touches its own three filenames.
+If an earlier release replaced your prompt, copy the contents of `<name>.md.bak` back into `<name>.md` after upgrading. The extension leaves existing backups alone. To reset one agent to the shipped version, remove its `.md` file and run `/reload`.
 
 The `model` field is resolved against `~/.pi/agent/model-alias.json` when present, and otherwise treated as `provider/modelId`.
 An alias that does not resolve to a usable model falls back to the main agent's model and is reported as a job limitation rather than failing the spawn.

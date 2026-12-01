@@ -1071,14 +1071,14 @@ test("/agents reports an empty Pi directory instead of falling back", async () =
 	assert.doesNotMatch(rendered, /reviewer/);
 });
 
-test("/agents reports a replaced built-in, and keeps doing so across a reset", async () => {
+test("/agents keeps seed diagnostics across a reset", async () => {
 	const agents = agentRegistry([agentDefinition({ name: "explorer" })]);
-	agents.noteSeed(["Replaced built-in agent explorer.md; previous contents in explorer.md.bak"]);
+	agents.noteSeed(["Updated built-in agent explorer.md to the shipped definition."]);
 
-	assert.match(renderAgentList(agents), /Replaced built-in agent explorer\.md/);
+	assert.match(renderAgentList(agents), /Updated built-in agent explorer\.md/);
 	// A new session rescans definitions, but seeding already happened at load.
 	agents.reset();
-	assert.match(renderAgentList(agents), /explorer\.md\.bak/);
+	assert.match(renderAgentList(agents), /Updated built-in agent explorer\.md/);
 });
 
 test("seed diagnostics reach the registry through the extension entry point", async () => {
@@ -1087,15 +1087,18 @@ test("seed diagnostics reach the registry through the extension entry point", as
 		seedAgents: () => ({
 			created: [],
 			updated: ["/agents/explorer.md"],
-			backups: ["/agents/explorer.md.bak"],
-			diagnostics: ["Replaced built-in agent /agents/explorer.md; previous in .bak"],
+			diagnostics: [
+				"Updated built-in agent /agents/explorer.md to the shipped definition.",
+				"Cannot seed built-in agent /agents/builder.md: Invalid SHA-256 baseline.",
+			],
 		}),
 	});
 	const command = mock.commands.get("agents");
 	assert.ok(command);
 	await command.handler("", context.ctx);
 	const notified = context.notifications.map((entry) => entry.message).join("\n");
-	assert.match(notified, /Replaced built-in agent/);
+	assert.match(notified, /Updated built-in agent \/agents\/explorer\.md/);
+	assert.match(notified, /Cannot seed built-in agent \/agents\/builder\.md/);
 });
 
 test("skill_run sends the skill body as the system prompt and the request as the task", async () => {

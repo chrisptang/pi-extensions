@@ -28,7 +28,7 @@ export default function subagents(
 	// Seed before the first scan so a fresh install already advertises the built-ins.
 	const seeded = (dependencies.seedAgents ?? seedBuiltinAgents)();
 	const agents = dependencies.agents ?? new AgentRegistry();
-	// A replaced built-in is reported through `/agents` rather than passing silently.
+	// Report seeding updates and errors through `/agents`.
 	if (seeded) agents.noteSeed(seeded.diagnostics);
 
 	registerCompletionRenderer(pi);

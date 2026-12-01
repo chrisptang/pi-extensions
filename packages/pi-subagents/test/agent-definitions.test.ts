@@ -141,7 +141,7 @@ test("primary discovery ignores the optional lookup directories", () => {
 	assert.deepEqual([...discoverPrimaryAgents().agents.keys()], []);
 });
 
-test("seeding writes the built-ins and restores a replaced one", () => {
+test("seeding writes the built-ins and discovery keeps a user-edited one", () => {
 	const directory = path.join(root, "agents");
 	const first = seedBuiltinAgents(directory);
 	assert.deepEqual(first.created.map((file) => path.basename(file)).sort(), [
@@ -155,12 +155,9 @@ test("seeding writes the built-ins and restores a replaced one", () => {
 	writeFileSync(path.join(directory, "explorer.md"), "---\nname: explorer\n---\n\nMine.\n", "utf8");
 	const second = seedBuiltinAgents(directory);
 	assert.deepEqual(second.created, []);
-	assert.deepEqual(
-		second.updated.map((file) => path.basename(file)),
-		["explorer.md"],
-	);
-	// The built-ins are extension-owned, so the shipped body wins over the edit.
-	assert.notEqual(discoverPrimaryAgents().agents.get("explorer")?.body, "Mine.");
+	assert.deepEqual(second.updated, []);
+	assert.deepEqual(second.diagnostics, []);
+	assert.equal(discoverPrimaryAgents().agents.get("explorer")?.body, "Mine.");
 });
 
 test("a user-named definition is never touched by seeding", () => {

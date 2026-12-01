@@ -20,7 +20,7 @@ export class AgentRegistry {
 	/**
 	 * Seeding happens once at load, before any scan, so its diagnostics would
 	 * otherwise be lost. They are kept here and reported alongside the scan's,
-	 * which is how a silently replaced built-in becomes visible in `/agents`.
+	 * so updates and seeding errors remain visible in `/agents`.
 	 */
 	private seedDiagnostics: string[] = [];
 
@@ -39,7 +39,7 @@ export class AgentRegistry {
 		// Seed diagnostics are not rescanned, so they deliberately survive a reset.
 	}
 
-	/** Record what seeding did, so `/agents` can report a replaced built-in. */
+	/** Record seeding updates and errors for `/agents`. */
 	noteSeed(diagnostics: readonly string[]): void {
 		this.seedDiagnostics = [...diagnostics];
 	}
