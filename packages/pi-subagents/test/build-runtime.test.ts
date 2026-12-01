@@ -128,7 +128,7 @@ test("runtime builds are deterministic, mapped, external, and remove stale outpu
 		assert.deepEqual(await snapshotDirectory(first), await snapshotDirectory(second));
 		assert.equal((await listFiles(second)).includes("chunks/stale.js"), false);
 		const files = await listFiles(first);
-		for (const entry of ["index"]) {
+		for (const entry of ["index", "child-speed"]) {
 			assert.ok(files.includes(`${entry}.ts`));
 			assert.ok(files.includes(`${entry}.ts.map`));
 			assert.equal(files.includes(`${entry}.js`), false);
@@ -167,6 +167,19 @@ test("Pi's Jiti loader loads the generated extension", async () => {
 			additionalExtensionPaths: [join(output, "index.ts")],
 		});
 		await mainLoader.reload();
+		const childLoader = new DefaultResourceLoader({
+			cwd: root,
+			agentDir,
+			noExtensions: true,
+			settingsManager: SettingsManager.inMemory({}),
+			additionalExtensionPaths: [join(output, "child-speed.ts")],
+		});
+		await childLoader.reload();
+		const child = childLoader.getExtensions();
+		assert.deepEqual(child.errors, []);
+		assert.equal(child.extensions.length, 1);
+		assert.equal(child.extensions[0]?.tools.size, 0);
+		assert.ok(child.extensions[0]?.handlers.has("before_provider_request"));
 		const loadedMain = mainLoader.getExtensions();
 		assert.deepEqual(loadedMain.errors, []);
 		assert.equal(loadedMain.extensions.length, 1);

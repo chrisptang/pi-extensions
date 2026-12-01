@@ -58,6 +58,11 @@ export interface ChildResult {
 	truncated: boolean;
 }
 
+export interface ChildSpeed {
+	ttftSeconds?: number;
+	tokensPerSecond?: number;
+}
+
 /**
  * Progress reported by a running child, for human inspection only.
  *
@@ -71,6 +76,7 @@ export type ChildActivity =
 	| { type: "output"; text: string }
 	| { type: "turn"; turns: number }
 	| { type: "notice"; text: string }
+	| { type: "speed"; metric: keyof ChildSpeed; value: number }
 	| { type: "usage"; usage: ChildUsage };
 
 /**

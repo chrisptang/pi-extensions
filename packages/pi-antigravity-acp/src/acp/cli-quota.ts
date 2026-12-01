@@ -41,15 +41,18 @@ export async function readCliQuota(
 	signal: AbortSignal,
 	timeout: number,
 ): Promise<AntigravityQuotaSnapshot> {
-	const { command } = resolveAntigravityAcpLaunch();
-	const wrapper =
-		fs.statSync(command).size <= 4096 && plainWrapper.exec(fs.readFileSync(command, "utf8"));
-	const binary = wrapper && (wrapper[1] ?? wrapper[2]);
-	if (!binary)
-		throw new AntigravityAcpError(
-			"spawn",
-			"Cannot identify agy in this ACP launcher. Run agy --print /usage with the same CLI profile.",
-		);
+	const { command, args } = resolveAntigravityAcpLaunch();
+	let binary = command;
+	if (args[0] !== "acp") {
+		const wrapper =
+			fs.statSync(command).size <= 4096 && plainWrapper.exec(fs.readFileSync(command, "utf8"));
+		if (!wrapper)
+			throw new AntigravityAcpError(
+				"spawn",
+				"Cannot identify agy in this ACP launcher. Run agy --print /usage with the same CLI profile.",
+			);
+		binary = wrapper[1] ?? wrapper[2];
+	}
 
 	const env = applyDefaultTlsEnvironment(applyAcpProxyEnvironment(providerAcpEnvironment()));
 	delete env.GEMINI_API_KEY;

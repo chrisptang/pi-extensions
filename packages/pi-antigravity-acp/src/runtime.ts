@@ -34,7 +34,7 @@ import { readCliQuota } from "./acp/cli-quota.js";
 import { AntigravityAcpConnection, type AntigravityConnectionOptions } from "./acp/connection.js";
 import { providerAcpDirectory, providerAcpEnvironment } from "./acp/credential-storage.js";
 import { AntigravityAcpError, abortError, errorMessage } from "./acp/errors.js";
-import { AGY_CLI_ACP_NAME, supportsMcpHttp } from "./acp/mcp-support.js";
+import { isAgyCli, supportsMcpHttp } from "./acp/mcp-support.js";
 import {
 	confirmsPermissionMode,
 	permissionModeId,
@@ -61,7 +61,14 @@ export { MANAGED_AUTH_MARKER, PERMISSION_RESULT_KIND, PERMISSION_TOOL_NAME } fro
 import { mapSessionUpdate } from "./acp/events.js";
 import { HeadlessOAuthRelay, shouldUseHeadlessOAuth } from "./acp/headless-oauth.js";
 import { ensureAntigravityAcpReady } from "./acp/runtime-check.js";
-import { credentialIdentity, hasSavedGoogleLogin, isGoogleLoginMarker } from "./auth.js";
+import {
+	credentialIdentity,
+	hasSavedGoogleLogin,
+	isGoogleLoginMarker,
+	linkCliLogin,
+	newGoogleLoginMarker,
+	unlinkCliLogin,
+} from "./auth.js";
 import { type PermissionMode, resolveUtilityCwd, type ToolActivityMode } from "./config.js";
 import {
 	PiMcpBridge,
@@ -369,7 +376,7 @@ export class AntigravityRuntime {
 		try {
 			const initialize = await connection.initialize();
 			this.assertEpoch(epoch);
-			if (initialize.agentInfo?.name === AGY_CLI_ACP_NAME) {
+			if (isAgyCli(initialize)) {
 				if (apiKey ? !isGoogleLoginMarker(apiKey) : process.env.GEMINI_API_KEY)
 					throw new AntigravityAcpError(
 						"auth",
@@ -401,7 +408,7 @@ export class AntigravityRuntime {
 		signal?: AbortSignal,
 		onProgress?: (message: string) => void,
 		manualInteraction?: ManualGoogleLoginInteraction,
-	): Promise<void> {
+	): Promise<string> {
 		this.assertActive();
 		signal?.throwIfAborted();
 		const epoch = this.bindingEpoch;
@@ -464,14 +471,33 @@ export class AntigravityRuntime {
 			}
 			await authentication;
 			this.assertEpoch(loginEpoch);
+			const cli = isAgyCli(initialize);
+			if (cli) {
+				// The CLI can reuse its own account without writing a standalone ACP token.
+				// Probe a fresh process, without authenticate, a browser relay or an API key.
+				await connection.close();
+				this.assertEpoch(loginEpoch);
+				signal?.throwIfAborted();
+				connection = this.createConnection({ cwd, env });
+				const probe = await connection.initialize(signal);
+				this.assertEpoch(loginEpoch);
+				if (!isAgyCli(probe))
+					throw new AntigravityAcpError("auth", "Antigravity runtime changed during login");
+			}
 			await connection.newSession(cwd, signal);
 			this.assertEpoch(loginEpoch);
+			await connection.close();
+			connection = undefined;
+			this.assertEpoch(loginEpoch);
+			signal?.throwIfAborted();
+			if (cli) return linkCliLogin();
 			if (!hasSavedGoogleLogin()) {
 				throw new AntigravityAcpError(
 					"auth",
 					"Antigravity did not save a Google login for this Pi profile",
 				);
 			}
+			return newGoogleLoginMarker();
 		} finally {
 			relay?.dispose();
 			await connection?.close();
@@ -515,6 +541,7 @@ export class AntigravityRuntime {
 	private async resetAuthentication(): Promise<void> {
 		this.quotaCache = undefined;
 		await this.closeBindings();
+		unlinkCliLogin();
 		clearAntigravityCredentials(providerAcpDirectory());
 		this.sessionStore?.clear();
 	}

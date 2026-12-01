@@ -109,7 +109,78 @@ describe("AntigravityRuntime", () => {
 		}
 	});
 
+	it.each(["cli-login", "cli-login-expired"])(
+		"verifies %s in a fresh process without credentials",
+		async (scenario) => {
+			const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-acp-cli-login-"));
+			const log = path.join(root, "rpc.jsonl");
+			vi.stubEnv("PI_CODING_AGENT_DIR", root);
+			vi.stubEnv("FAKE_AGENT_LOG_FILE", log);
+			vi.stubEnv("GEMINI_API_KEY", "ambient-test-key");
+			const connections: AntigravityAcpConnection[] = [];
+			const runtime = new AntigravityRuntime((options) => {
+				expect(options.env?.GEMINI_API_KEY).toBeUndefined();
+				const connection = new AntigravityAcpConnection({
+					...options,
+					command: process.execPath,
+					args: [fakeAgent, scenario],
+				});
+				connections.push(connection);
+				return connection;
+			});
+			const { provider } = createAntigravityProvider(runtime);
+			const models = createModels();
+			models.setProvider(provider);
+			try {
+				const login = models.login(provider.id, "oauth", {
+					notify() {},
+					prompt: async () => {
+						throw new Error("Unexpected prompt");
+					},
+				});
+				if (scenario === "cli-login-expired") {
+					await expect(login).rejects.toThrow(/Authentication required/i);
+					expect(fs.existsSync(path.join(root, "antigravity-acp-provider", "agy-login"))).toBe(
+						false,
+					);
+				} else {
+					await login;
+					const key = (await models.getAuth(provider.id))?.auth.apiKey;
+					expect(key).toMatch(/:agy:/);
+					expect(
+						fs.existsSync(
+							path.join(
+								root,
+								"antigravity-acp-provider",
+								"gemini",
+								"antigravity-acp",
+								"acp_token.json",
+							),
+						),
+					).toBe(false);
+					await runtime.logout();
+					await expect(models.getAuth(provider.id)).rejects.toThrow("OAuth auth derivation failed");
+				}
+				expect(connections).toHaveLength(2);
+				expect(connections.every((connection) => !connection.process.alive)).toBe(true);
+				expect(
+					fs
+						.readFileSync(log, "utf8")
+						.trim()
+						.split("\n")
+						.map((line) => JSON.parse(line).method),
+				).toEqual(["initialize", "authenticate", "initialize", "session/new"]);
+			} finally {
+				await runtime.close();
+				vi.unstubAllEnvs();
+				fs.rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+
 	it("does not report Google login success if the server saves no token", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-acp-no-token-"));
+		vi.stubEnv("PI_CODING_AGENT_DIR", root);
 		const runtime = new AntigravityRuntime(
 			(options) =>
 				new AntigravityAcpConnection({ ...options, command: process.execPath, args: [fakeAgent] }),
@@ -118,6 +189,8 @@ describe("AntigravityRuntime", () => {
 			await expect(runtime.loginGoogle()).rejects.toThrow("did not save a Google login");
 		} finally {
 			await runtime.close();
+			vi.unstubAllEnvs();
+			fs.rmSync(root, { recursive: true, force: true });
 		}
 	});
 

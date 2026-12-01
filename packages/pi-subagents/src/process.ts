@@ -2,8 +2,10 @@ import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
 import { type AssistantMessage, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
+import { readSpeedStatus } from "./child-speed.js";
 import type { ChildActivity, ChildRequest, ChildResult, ChildUsage } from "./types.js";
 
 const CORE_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
@@ -53,6 +55,9 @@ interface ProcessSettlement {
 
 interface AssistantEvent {
 	type?: string;
+	method?: string;
+	statusKey?: string;
+	statusText?: string;
 	id?: string;
 	success?: boolean;
 	error?: string;
@@ -138,12 +143,13 @@ export function buildPiArgs(request: ChildRequest): string[] {
 		request.thinkingLevel,
 		request.projectTrusted ? "--approve" : "--no-approve",
 	];
-	// Load only core codemode; unrelated extensions and subagent tools stay unavailable.
+	// The timing observer registers no tools; codemode is the only optional tool extension.
 	const tools = [...new Set(request.tools)];
 	if (request.codemode !== false) {
 		args.push("-e", "builtin:codemode");
 		tools.push("codemode");
 	}
+	args.push("-e", fileURLToPath(new URL("./child-speed.ts", import.meta.url)));
 	args.push("--tools", tools.join(","));
 	// The agent definition specializes the child through its system prompt rather
 	// than the task, so the task text stays free for the caller's own instructions.
@@ -267,6 +273,11 @@ async function executeProcess(
 						),
 					);
 				}
+				return;
+			}
+			if (event.type === "extension_ui_request" && event.method === "setStatus") {
+				const speed = readSpeedStatus(event.statusKey, event.statusText);
+				if (speed) reportActivity(speed);
 				return;
 			}
 			if (event.type === "auto_retry_start") {

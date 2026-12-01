@@ -29,7 +29,7 @@ Try it for one run from the repository root:
 pi -e ./packages/pi-antigravity-acp
 ```
 
-The package declares `src/index.ts` and has no build step. It no longer downloads or updates the Antigravity runtime; install one yourself and select it as described in [Runtime selection](#runtime-selection). Pi extensions run with the Pi process's user permissions, so load only trusted code.
+The package declares `src/index.ts` and has no build step. If your installed `agy` supports `agy acp`, Pi can use it directly. No separate ACP installation or wrapper is needed. See [Runtime selection](#runtime-selection) for the lookup order. Pi extensions run with the Pi process's user permissions, so load only trusted code.
 
 ## 🚀 Quick start
 
@@ -51,7 +51,7 @@ Use `/agy-acp [route]` in place of `/antigravity-acp` or `/gemini-acp`. With no 
 | `permissions [default\|auto-edit\|auto\|yolo]` | Set the permission mode; no value opens a selector |
 | `tool-activity [off\|compact\|full]` | Choose how Antigravity tool progress is shown; no value opens a selector |
 
-For `quota`, the standalone ACP server handles `/usage` directly. With `agy acp`, the extension runs `agy --print /usage --output-format json` for the CLI login, without a model turn. It recognizes plain `sh`/`bash` launchers containing only `exec agy acp "$@"` (or a literal absolute path to `agy`). For custom launchers, run `/usage` in the matching CLI profile. CLI account limits are unavailable for API-key authentication.
+For `quota`, the standalone ACP server handles `/usage` directly. With `agy acp`, the extension runs `agy --print /usage --output-format json` for the CLI login, without a model turn. It uses the discovered `agy` executable directly and also recognizes plain `sh`/`bash` launchers containing only `exec agy acp "$@"` (or a literal absolute path to `agy`). For custom launchers, run `/usage` in the matching CLI profile. CLI account limits are unavailable for API-key authentication.
 
 Routes that open a selector need a UI; pass the value explicitly in print or JSON mode.
 
@@ -69,7 +69,9 @@ Settings live in `~/.pi/agent/pi-antigravity-acp.json` (the Pi agent directory),
 
 A missing file means defaults. Invalid values fall back to defaults, and a malformed file blocks saves instead of being overwritten. Unknown fields are preserved. Writes are atomic and private (`0600`). If the file does not exist, the previous provider file `~/.pi/agent/antigravity-acp-provider/config.json` is read as a fallback and never modified.
 
-Credentials, saved sessions, and the Antigravity home stay under `~/.pi/agent/antigravity-acp-provider/`, so an existing login keeps working. Session-affecting changes apply to the next turn; `/reload` re-reads the file.
+With `agy acp`, Pi uses the Google account managed by `agy`. Login checks that a fresh ACP process can open a session without signing in again. Pi stores a profile-local link, not the Google token. `/agy-acp logout` removes the link without signing `agy` out. To switch accounts, switch in `agy` and run `/login antigravity-acp` again.
+
+With the standalone ACP server, credentials, saved sessions, and the Antigravity home stay under `~/.pi/agent/antigravity-acp-provider/`, so an existing login keeps working. Session-affecting changes apply to the next turn; `/reload` re-reads the file.
 
 ### Runtime selection
 
@@ -79,6 +81,7 @@ The first match is launched, in this order:
 2. `~/.local/opt/agy-acp/current/agy_acp_server.par` (or `.exe`).
 3. `~/.local/bin/agy_acp_server.par`.
 4. `agy_acp_server.par` on `PATH`.
+5. `agy` (`agy.exe` on Windows) in an absolute `PATH` directory, then in `~/.local/bin`. Pi launches it with the `acp` subcommand.
 
 `AGY_ACP_BIN` may also name a script that runs `agy acp`. Two server families behave differently:
 

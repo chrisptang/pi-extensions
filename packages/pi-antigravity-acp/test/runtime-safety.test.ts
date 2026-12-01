@@ -1479,9 +1479,9 @@ describe("live quota", () => {
 		vi.useRealTimers();
 	});
 
-	it.skipIf(process.platform === "win32")(
-		"reads CLI quota without starting an ACP session or sending a model prompt",
-		async () => {
+	it.skipIf(process.platform === "win32").each(["wrapper", "direct"])(
+		"reads CLI quota via %s without starting an ACP session or sending a model prompt",
+		async (launch) => {
 			const { root, runtime, entries } = setup("cli-server");
 			const cli = path.join(root, "agy");
 			const wrapper = path.join(root, "wrapper");
@@ -1494,7 +1494,10 @@ printf '%s' '{"command":{"name":"usage","data":{"groups":[{"name":"Gemini","buck
 `,
 				{ mode: 0o700 },
 			);
-			vi.stubEnv("AGY_ACP_BIN", wrapper);
+			vi.stubEnv("AGY_ACP_BIN", launch === "wrapper" ? wrapper : "");
+			vi.stubEnv("HOME", root);
+			vi.stubEnv("PATH", root);
+			vi.stubEnv("NODE", process.execPath);
 			vi.stubEnv("GEMINI_API_KEY", "ambient-test-key");
 			try {
 				const result = await runtime.quota(`${MANAGED_AUTH_MARKER}:test`);

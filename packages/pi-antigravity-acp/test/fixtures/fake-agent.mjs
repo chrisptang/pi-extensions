@@ -107,7 +107,10 @@ for await (const line of rl) {
 			result: {
 				protocolVersion: 1,
 				agentInfo: {
-					name: scenario === "cli-server" ? "Antigravity ACP Server" : "antigravity-acp",
+					name:
+						scenario === "cli-server" || scenario?.startsWith("cli-login")
+							? "Antigravity ACP Server"
+							: "antigravity-acp",
 					version: "1.0.0",
 				},
 				authMethods: [
@@ -177,6 +180,10 @@ for await (const line of rl) {
 		}
 		send({ jsonrpc: "2.0", id, result: {} });
 	} else if (method === "session/new") {
+		if (scenario === "cli-login-expired") {
+			send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Authentication required" } });
+			continue;
+		}
 		if (scenario === "session-timeout") continue;
 		if (scenario === "internal-error") {
 			send({
