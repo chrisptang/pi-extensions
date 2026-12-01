@@ -34,28 +34,30 @@ The package declares `src/index.ts` and has no build step. It no longer download
 ## 🚀 Quick start
 
 1. Make sure an Antigravity ACP executable is available (see [Runtime selection](#runtime-selection)).
-2. Run `/antigravity-acp setup` and follow the prompts, or run `/login antigravity-acp` directly.
+2. Run `/agy-acp setup` and follow the prompts, or run `/login antigravity-acp` directly.
 3. Pick an `antigravity-acp` model with `/model`.
-4. Run `/antigravity-acp doctor` to inspect the runtime, authentication, permission mode, and sessions.
+4. Run `/agy-acp doctor` to inspect the runtime, authentication, permission mode, and sessions.
 
 ## 💬 Commands
 
-`/antigravity-acp [route]` (deprecated alias `/gemini-acp`). With no route it runs `doctor`. Unknown routes are rejected with a usage message, and routes complete with Tab.
+Use `/agy-acp [route]` in place of `/antigravity-acp` or `/gemini-acp`. With no route it runs `doctor`. Unknown routes are rejected with a usage message, and routes complete with Tab.
 
 | Route | Purpose |
 | --- | --- |
 | `setup` (`qualify`) | Check the runtime, validate sign-in, discover models, and choose the default permission mode |
 | `doctor [--verbose]` (`status`) | Show the selected runtime, authentication, permission mode, active sessions, and omitted Pi tools |
-| `quota` | Show live Antigravity quota and this process's token totals |
+| `quota` | Show live Antigravity quota and token totals since the provider was loaded |
 | `logout` (`account`, `switch-account`) | Clear this profile's Google login and saved ACP sessions |
 | `permissions [default\|auto-edit\|auto\|yolo]` | Set the permission mode; no value opens a selector |
 | `tool-activity [off\|compact\|full]` | Choose how Antigravity tool progress is shown; no value opens a selector |
+
+For `quota`, the standalone ACP server handles `/usage` directly. With `agy acp`, the extension runs `agy --print /usage --output-format json` for the CLI login, without a model turn. It recognizes plain `sh`/`bash` launchers containing only `exec agy acp "$@"` (or a literal absolute path to `agy`). For custom launchers, run `/usage` in the matching CLI profile. CLI account limits are unavailable for API-key authentication.
 
 Routes that open a selector need a UI; pass the value explicitly in print or JSON mode.
 
 ## ⚙️ Settings
 
-Settings live in `~/.pi/agent/pi-antigravity-acp.json` (the Pi agent directory), are created on the first explicit save, and are edited with `/antigravity-acp permissions` and `/antigravity-acp tool-activity` or by hand.
+Settings live in `~/.pi/agent/pi-antigravity-acp.json` (the Pi agent directory), are created on the first explicit save, and are edited with `/agy-acp permissions` and `/agy-acp tool-activity` or by hand.
 
 ```json
 { "permissions": "yolo", "toolActivity": "compact", "nativeWorkflows": false }

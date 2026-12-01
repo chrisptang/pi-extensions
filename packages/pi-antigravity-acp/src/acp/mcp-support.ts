@@ -8,7 +8,7 @@ interface InitializeLike {
 
 // `agy acp` (1.5.18) accepts HTTP MCP servers in session/new but omits mcpCapabilities from
 // initialize. Trust that build by identity; any server that does advertise capabilities is believed.
-const AGY_CLI_ACP_NAME = "Antigravity ACP Server";
+export const AGY_CLI_ACP_NAME = "Antigravity ACP Server";
 
 export function supportsMcpHttp(initialize: InitializeLike): boolean {
 	const capabilities = initialize.agentCapabilities?.mcpCapabilities;

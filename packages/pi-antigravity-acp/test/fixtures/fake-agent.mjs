@@ -106,7 +106,10 @@ for await (const line of rl) {
 			id,
 			result: {
 				protocolVersion: 1,
-				agentInfo: { name: "fake-gemini", version: "1.0.0" },
+				agentInfo: {
+					name: scenario === "cli-server" ? "Antigravity ACP Server" : "antigravity-acp",
+					version: "1.0.0",
+				},
 				authMethods: [
 					{ id: "oauth-personal", name: "Log in with Google" },
 					{ id: "api", name: "Gemini API key", _meta: { "api-key": { provider: "google" } } },

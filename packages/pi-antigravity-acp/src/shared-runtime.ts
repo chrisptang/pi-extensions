@@ -39,10 +39,10 @@ export function acquireSharedRuntime(
 	return shared;
 }
 
-// Children loaded without extensions stream through the runtime without a ref, so only quit closes it.
+// Keep the provider for session replacements; quit and explicit reload retire the last owner's instance.
 export async function releaseSharedRuntime(shared: SharedRuntime, reason: string): Promise<void> {
 	shared.refs = Math.max(0, shared.refs - 1);
-	if (shared.refs > 0 || reason !== "quit") return;
+	if (shared.refs > 0 || (reason !== "quit" && reason !== "reload")) return;
 	if (slots[KEY] === shared) delete slots[KEY];
 	await shared.runtime.close();
 }

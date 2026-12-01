@@ -1,4 +1,9 @@
-import packageJson from "../package.json" with { type: "json" };
+import { readFileSync } from "node:fs";
+
+// Pi reloads extension modules, but its native JSON import can still return the previous manifest.
+const packageJson: typeof import("../package.json") = JSON.parse(
+	readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+);
 
 export const PACKAGE_VERSION = packageJson.version;
 export const ACP_SDK_VERSION = packageJson.dependencies["@agentclientprotocol/sdk"];

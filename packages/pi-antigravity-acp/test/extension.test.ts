@@ -107,37 +107,33 @@ function stream(
 
 // Synthetic ACP processes only: no Google account or real agent actions.
 describe("extension entry point", () => {
-	it("registers the provider, permission tool, and commands", async () => {
+	it("registers the provider, permission tool, and only /agy-acp", async () => {
 		const { pi } = await load("parent");
 		expect(registry.get("antigravity-acp")).toBe(pi.providers[0]);
 		expect(pi.tools.has(PERMISSION_TOOL_NAME)).toBe(true);
-		expect([...pi.commands.keys()]).toEqual(["antigravity-acp", "gemini-acp"]);
+		expect([...pi.commands.keys()]).toEqual(["agy-acp"]);
 	});
 
-	it("completes arguments on the existing commands without opening an ACP connection", async () => {
+	it("completes arguments without opening an ACP connection", async () => {
 		const { pi, ctx } = await load("parent");
-		for (const name of ["antigravity-acp", "gemini-acp"]) {
-			const complete = pi.commands.get(name)!.getArgumentCompletions!;
-			expect(await complete("tool-activity f")).toEqual([
-				{ value: "tool-activity full", label: "full" },
-			]);
-			expect(await complete("doctor --v")).toEqual([
-				{ value: "doctor --verbose", label: "--verbose" },
-			]);
-		}
-		expect([...pi.commands.keys()]).toEqual(["antigravity-acp", "gemini-acp"]);
+		const command = pi.commands.get("agy-acp")!;
+		const complete = command.getArgumentCompletions!;
+		expect(await complete("tool-activity f")).toEqual([
+			{ value: "tool-activity full", label: "full" },
+		]);
+		expect(await complete("doctor --v")).toEqual([
+			{ value: "doctor --verbose", label: "--verbose" },
+		]);
 		expect(connections).toHaveLength(0);
-		const items = (await pi.commands.get("antigravity-acp")!.getArgumentCompletions!(
-			"tool-activity o",
-		))!;
-		await pi.commands.get("antigravity-acp")!.handler(items[0]!.value, ctx as never);
+		const items = (await complete("tool-activity o"))!;
+		await command.handler(items[0]!.value, ctx as never);
 		expect(ctx.ui.notify).toHaveBeenCalledWith("Antigravity tool activity: off", "info");
 	});
 
 	it("does not open an ACP quota session after Pi logout", async () => {
 		const { pi, ctx } = await load("parent");
 		ctx.modelRegistry.getApiKeyForProvider.mockResolvedValue(undefined);
-		await pi.commands.get("antigravity-acp")!.handler("quota", ctx as never);
+		await pi.commands.get("agy-acp")!.handler("quota", ctx as never);
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining("Sign in with /login antigravity-acp"),
 			"info",
@@ -150,17 +146,20 @@ describe("extension entry point", () => {
 		expect(connections).toHaveLength(0);
 	});
 
-	it("keeps the parent session usable after a child instance shuts down", async () => {
-		await load("parent");
-		const child = await load("child");
-		const first = await stream([user("hello")], "parent");
-		expect(first.stopReason).toBe("stop");
+	it.each(["quit", "reload"])(
+		"keeps the parent session usable after a child %s",
+		async (reason) => {
+			await load("parent");
+			const child = await load("child");
+			const first = await stream([user("hello")], "parent");
+			expect(first.stopReason).toBe("stop");
 
-		await child.pi.emit("session_shutdown", { reason: "quit" }, child.ctx);
+			await child.pi.emit("session_shutdown", { reason }, child.ctx);
 
-		const second = await stream([user("hello"), first, user("next", 2)], "parent");
-		expect(second.stopReason).toBe("stop");
-	});
+			const second = await stream([user("hello"), first, user("next", 2)], "parent");
+			expect(second.stopReason).toBe("stop");
+		},
+	);
 
 	it("closes only the child's ACP process when the child shuts down", async () => {
 		await load("parent");
@@ -203,6 +202,26 @@ describe("extension entry point", () => {
 		});
 	});
 
+	it.each(["reload", "new", "resume", "fork"])(
+		"selects the quota runtime after %s",
+		async (reason) => {
+			const old = await load("first");
+			const oldQuota = (await spyQuota()).mockRejectedValue(new Error("old quota implementation"));
+			await old.pi.emit("session_shutdown", { reason }, old.ctx);
+			loaded.pop();
+
+			const next = await load("next");
+			await next.pi.commands.get("agy-acp")!.handler("quota", next.ctx as never);
+			if (reason === "reload") {
+				expect(oldQuota).not.toHaveBeenCalled();
+				expect(next.ctx.ui.notify.mock.calls.at(-1)?.[0]).toContain("Gemini Models:");
+			} else {
+				expect(next.pi.providers[0]).toBe(old.pi.providers[0]);
+				expect(oldQuota).toHaveBeenCalledOnce();
+			}
+		},
+	);
+
 	it("shares one provider across loads and closes it when the last instance quits", async () => {
 		const instances = [await load("a"), await load("b"), await load("c")];
 		expect(new Set(instances.map(({ pi }) => pi.providers[0])).size).toBe(1);
@@ -219,7 +238,7 @@ describe("extension entry point", () => {
 	it("reports process token totals without counting reasoning twice", async () => {
 		const { pi, ctx } = await load("parent");
 		await stream([user("usage single")], "parent");
-		await pi.commands.get("antigravity-acp")!.handler("quota", ctx as never);
+		await pi.commands.get("agy-acp")!.handler("quota", ctx as never);
 		// Thought tokens are already part of output, so tokens= is input + output + cacheRead + cacheWrite.
 		expect(ctx.ui.notify.mock.calls.at(-1)![0]).toContain(
 			"Usage this process: turns=1 tokens=1200 input=600 output=200 reasoning=50 cacheRead=400",
@@ -229,7 +248,7 @@ describe("extension entry point", () => {
 	it("configures tool-activity via command arguments, interactive selector, and doctor output", async () => {
 		const { pi, ctx } = await load("parent");
 		const { loadConfig } = await import("../src/config.js");
-		const command = pi.commands.get("antigravity-acp")!;
+		const command = pi.commands.get("agy-acp")!;
 
 		expect(loadConfig().toolActivity).toBe("compact");
 
@@ -262,7 +281,7 @@ describe("extension entry point", () => {
 
 		await command.handler("tool-activity invalid", ctx as never);
 		expect(ctx.ui.notify.mock.calls.at(-1)).toEqual([
-			"Usage: /antigravity-acp tool-activity [off|compact|full]",
+			"Usage: /agy-acp tool-activity [off|compact|full]",
 			"warning",
 		]);
 
@@ -273,7 +292,7 @@ describe("extension entry point", () => {
 	it("preserves permissions subcommand behavior alongside tool-activity, including auto", async () => {
 		const { pi, ctx } = await load("parent");
 		const { loadConfig } = await import("../src/config.js");
-		const command = pi.commands.get("antigravity-acp")!;
+		const command = pi.commands.get("agy-acp")!;
 
 		await command.handler("tool-activity off", ctx as never);
 		await command.handler("permissions auto-edit", ctx as never);
@@ -298,7 +317,7 @@ describe("live quota", () => {
 		const { pi, ctx } = await load("a");
 		const quota = (await spyQuota()).mockResolvedValue(snapshot);
 
-		await pi.commands.get("antigravity-acp")!.handler("quota", ctx as never);
+		await pi.commands.get("agy-acp")!.handler("quota", ctx as never);
 		expect(quota).toHaveBeenCalled();
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining(
@@ -321,7 +340,7 @@ describe("live quota", () => {
 		const { pi, ctx } = await load("a");
 		(await spyQuota()).mockResolvedValue(snapshot);
 
-		await pi.commands.get("antigravity-acp")!.handler("quota", ctx as never);
+		await pi.commands.get("agy-acp")!.handler("quota", ctx as never);
 
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			expect.stringContaining("Other: no percentage limits reported"),
@@ -338,7 +357,7 @@ describe("live quota", () => {
 			),
 		);
 
-		await pi.commands.get("antigravity-acp")!.handler("quota", ctx as never);
+		await pi.commands.get("agy-acp")!.handler("quota", ctx as never);
 
 		const text = ctx.ui.notify.mock.calls.at(-1)![0] as string;
 		expect(text).toContain("Antigravity quota: unavailable (");

@@ -1,8 +1,4 @@
-import type {
-	ExtensionAPI,
-	ExtensionCommandContext,
-	ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import { describeCredentialStorage, providerAcpEnvironment } from "./acp/credential-storage.js";
@@ -126,10 +122,10 @@ export function registerAntigravityAcp(
 		},
 	});
 
-	const commandDefinition = {
+	pi.registerCommand("agy-acp", {
 		description: "Set up, inspect, or configure Google Antigravity ACP",
 		getArgumentCompletions: completeAntigravityArguments,
-		handler: async (args: string, ctx: ExtensionCommandContext) => {
+		handler: async (args, ctx) => {
 			const command = args.trim() || "doctor";
 			if (command === "setup") {
 				await runSetupWizard(ctx, runtime);
@@ -172,10 +168,7 @@ export function registerAntigravityAcp(
 					requested = selected.split(" ", 1)[0]!.replaceAll("-", "_");
 				}
 				if (!isPermissionMode(requested)) {
-					ctx.ui.notify(
-						"Usage: /antigravity-acp permissions [default|auto-edit|auto|yolo]",
-						"warning",
-					);
+					ctx.ui.notify("Usage: /agy-acp permissions [default|auto-edit|auto|yolo]", "warning");
 					return;
 				}
 				const mode: PermissionMode = requested;
@@ -202,7 +195,7 @@ export function registerAntigravityAcp(
 					requested = selected.split(" ", 1)[0]!;
 				}
 				if (!isToolActivityMode(requested)) {
-					ctx.ui.notify("Usage: /antigravity-acp tool-activity [off|compact|full]", "warning");
+					ctx.ui.notify("Usage: /agy-acp tool-activity [off|compact|full]", "warning");
 					return;
 				}
 				runtime.setToolActivityMode(requested);
@@ -213,7 +206,7 @@ export function registerAntigravityAcp(
 			const verbose = command === "doctor --verbose";
 			if (command !== "doctor" && command !== "status" && !verbose) {
 				ctx.ui.notify(
-					"Usage: /antigravity-acp [setup|doctor|status|quota|logout|account|qualify|permissions|tool-activity]",
+					"Usage: /agy-acp [setup|doctor|status|quota|logout|account|qualify|permissions|tool-activity]",
 					"warning",
 				);
 				return;
@@ -248,11 +241,6 @@ export function registerAntigravityAcp(
 				"info",
 			);
 		},
-	};
-	pi.registerCommand("antigravity-acp", commandDefinition);
-	pi.registerCommand("gemini-acp", {
-		...commandDefinition,
-		description: "Deprecated alias for /antigravity-acp",
 	});
 
 	pi.on("session_start", async (_event, ctx) => {

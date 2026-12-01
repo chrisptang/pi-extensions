@@ -17,7 +17,7 @@ describe("AntigravityAcpConnection", () => {
 		});
 		try {
 			await expect(connection.initialize()).resolves.toMatchObject({
-				agentInfo: { name: "fake-gemini" },
+				agentInfo: { name: "antigravity-acp" },
 			});
 			expect(connection.process.ignoredStdoutNoiseLines).toBe(1);
 		} finally {
@@ -490,7 +490,7 @@ describe("AntigravityAcpConnection", () => {
 		});
 		try {
 			const initialize = await connection.initialize();
-			expect(initialize.agentInfo?.name).toBe("fake-gemini");
+			expect(initialize.agentInfo?.name).toBe("antigravity-acp");
 			await connection.authenticate({ methodId: "api", _meta: { "api-key": "secret" } });
 			const session = await connection.newSession(process.cwd());
 			expect(session.models?.availableModels).toHaveLength(2);

@@ -392,6 +392,10 @@ export class AntigravityAcpConnection {
 		await this.connection.agent.notify(methods.agent.session.cancel, { sessionId });
 	}
 
+	get signal(): AbortSignal {
+		return this.connection.signal;
+	}
+
 	get closed(): boolean {
 		return this.closePromise !== undefined || this.connection.signal.aborted || !this.process.alive;
 	}

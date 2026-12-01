@@ -26,7 +26,7 @@ export function unsupportedPermissionMode(state: SessionState, policy: Permissio
 			.map((mode) => mode.id.replace(/[\s\x00-\x1f\x7f]/gu, " ").slice(0, 80))
 			.join(", ") || "none";
 	const guidance = advertised.some((mode) => mode.id === "default")
-		? " Select /antigravity-acp permissions default to explicitly request confirmation prompts."
+		? " Select /agy-acp permissions default to explicitly request confirmation prompts."
 		: " Use a runtime that advertises the requested policy.";
 	return `did not advertise permission mode '${policy}'; refusing to prompt. Advertised modes: ${supported}.${guidance}`;
 }

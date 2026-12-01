@@ -30,10 +30,11 @@ import {
 	removeConversation,
 } from "./acp/antigravity.js";
 import { canonicalJson } from "./acp/canonical-json.js";
+import { readCliQuota } from "./acp/cli-quota.js";
 import { AntigravityAcpConnection, type AntigravityConnectionOptions } from "./acp/connection.js";
 import { providerAcpDirectory, providerAcpEnvironment } from "./acp/credential-storage.js";
 import { AntigravityAcpError, abortError, errorMessage } from "./acp/errors.js";
-import { supportsMcpHttp } from "./acp/mcp-support.js";
+import { AGY_CLI_ACP_NAME, supportsMcpHttp } from "./acp/mcp-support.js";
 import {
 	confirmsPermissionMode,
 	permissionModeId,
@@ -368,12 +369,25 @@ export class AntigravityRuntime {
 		try {
 			const initialize = await connection.initialize();
 			this.assertEpoch(epoch);
+			if (initialize.agentInfo?.name === AGY_CLI_ACP_NAME) {
+				if (apiKey ? !isGoogleLoginMarker(apiKey) : process.env.GEMINI_API_KEY)
+					throw new AntigravityAcpError(
+						"auth",
+						"agy CLI quota is unavailable for API-key authentication",
+					);
+				const snapshot = await readCliQuota(cwd, connection.signal, QUOTA_TIMEOUT_MS);
+				this.assertEpoch(epoch);
+				return snapshot;
+			}
+			if (initialize.agentInfo?.name !== "antigravity-acp")
+				throw new AntigravityAcpError("protocol", "This ACP server has no known quota command");
 			await authenticateForCredential(connection, initialize, apiKey);
 			this.assertEpoch(epoch);
 			sessionId = (await connection.newSession(cwd)).sessionId;
 			this.assertEpoch(epoch);
-			// agy answers a bare "/usage" text block itself: no model turn, no quota spent.
+			// The standalone ACP server handles /usage locally; the CLI server treats it as a model turn.
 			await connection.prompt({ sessionId, prompt: [{ type: "text", text: "/usage" }] });
+			this.assertEpoch(epoch);
 			return parseUsageQuota(text);
 		} finally {
 			await connection.close();

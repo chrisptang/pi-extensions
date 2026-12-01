@@ -22,6 +22,7 @@ import type { PermissionMode } from "../src/config.js";
 import { PiMcpBridge, piToolFingerprint } from "../src/mcp/bridge.js";
 import {
 	AntigravityRuntime,
+	MANAGED_AUTH_MARKER,
 	PERMISSION_RESULT_KIND,
 	PERMISSION_TOOL_NAME,
 } from "../src/runtime.js";
@@ -260,7 +261,7 @@ describe("host permission mode negotiation", () => {
 		const { runtime, entries } = setup("config-options", "yolo", undefined, { modeIds: hostModes });
 		const message = await turn(runtime, [user("hello")]);
 		expect(message.errorMessage).toContain("Advertised modes: default, accept-edits, auto, plan");
-		expect(message.errorMessage).toContain("/antigravity-acp permissions default");
+		expect(message.errorMessage).toContain("/agy-acp permissions default");
 		expect(entries().some((entry) => entry.method === "session/prompt")).toBe(false);
 	});
 
@@ -1476,6 +1477,58 @@ describe("tool projection diagnostics", () => {
 describe("live quota", () => {
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	it.skipIf(process.platform === "win32")(
+		"reads CLI quota without starting an ACP session or sending a model prompt",
+		async () => {
+			const { root, runtime, entries } = setup("cli-server");
+			const cli = path.join(root, "agy");
+			const wrapper = path.join(root, "wrapper");
+			fs.writeFileSync(wrapper, `#!/bin/sh\nexec "${cli}" acp "$@"\n`, { mode: 0o700 });
+			fs.writeFileSync(
+				cli,
+				`#!/bin/sh
+[ "$*" = "--print /usage --output-format json" ] && [ -z "$GEMINI_API_KEY" ] || exit 2
+printf '%s' '{"command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"window":"weekly","remaining_fraction":0,"reset_time":"2026-12-04T02:58:54Z"},{"window":"5h","disabled":true,"remaining_fraction":1}]}]}},"status":"SUCCESS","num_turns":0}'
+`,
+				{ mode: 0o700 },
+			);
+			vi.stubEnv("AGY_ACP_BIN", wrapper);
+			vi.stubEnv("GEMINI_API_KEY", "ambient-test-key");
+			try {
+				const result = await runtime.quota(`${MANAGED_AUTH_MARKER}:test`);
+				expect(result.groups).toEqual([
+					{
+						displayName: "Gemini",
+						buckets: [
+							{ window: "weekly", remainingFraction: 0, resetTime: "2026-12-04T02:58:54Z" },
+						],
+					},
+				]);
+				await expect(runtime.quota("api-key")).rejects.toThrow("API-key");
+				expect(entries().map((e) => e.method)).toEqual(["initialize", "initialize"]);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		},
+	);
+
+	it("does not use the ambient CLI account for a custom ACP launcher", async () => {
+		const { root, runtime, entries } = setup("cli-server");
+		const wrapper = path.join(root, "custom-wrapper");
+		fs.writeFileSync(wrapper, '#!/bin/sh\nexport HOME=/some/profile\nexec agy acp "$@"\n', {
+			mode: 0o700,
+		});
+		vi.stubEnv("AGY_ACP_BIN", wrapper);
+		try {
+			await expect(runtime.quota(`${MANAGED_AUTH_MARKER}:test`)).rejects.toThrow(
+				"same CLI profile",
+			);
+			expect(entries().map((e) => e.method)).toEqual(["initialize"]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("reads quota with a raw /usage prompt on its own short-lived connection", async () => {
