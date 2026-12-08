@@ -30,6 +30,7 @@ import {
 	removeConversation,
 } from "./acp/antigravity.js";
 import { canonicalJson } from "./acp/canonical-json.js";
+import { cliSessionNetworkError } from "./acp/cli-network-error.js";
 import { readCliQuota } from "./acp/cli-quota.js";
 import { AntigravityAcpConnection, type AntigravityConnectionOptions } from "./acp/connection.js";
 import { providerAcpDirectory, providerAcpEnvironment } from "./acp/credential-storage.js";
@@ -1143,6 +1144,7 @@ export class AntigravityRuntime {
 		let bridge: PiMcpBridge | undefined;
 		const epoch = this.bindingEpoch;
 		const sessionEpoch = this.sessionEpoch(key);
+		const startedAt = Date.now();
 		const connection = this.createConnection(
 			{
 				cwd,
@@ -1211,6 +1213,14 @@ export class AntigravityRuntime {
 			const mode = this.permissionMode;
 			const modeId = permissionModeId(session, mode);
 			if (modeId === undefined) {
+				if (isAgyCli(initialize) && !sessionModels(session)?.availableModels.length) {
+					const networkError = cliSessionNetworkError(session.sessionId, startedAt);
+					if (networkError) throw new AntigravityAcpError("network", networkError);
+					throw new AntigravityAcpError(
+						"protocol",
+						`Antigravity returned no model configuration; could not verify permission mode '${mode}'. Check the agy connection and sign-in, then retry.`,
+					);
+				}
 				if (piSessionId) this.sessionStore?.remove(piSessionId);
 				throw new AntigravityAcpError(
 					"protocol",

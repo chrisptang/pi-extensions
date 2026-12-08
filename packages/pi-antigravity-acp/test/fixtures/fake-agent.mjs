@@ -108,7 +108,9 @@ for await (const line of rl) {
 				protocolVersion: 1,
 				agentInfo: {
 					name:
-						scenario === "cli-server" || scenario?.startsWith("cli-login")
+						scenario === "cli-server" ||
+						scenario?.startsWith("cli-offline") ||
+						scenario?.startsWith("cli-login")
 							? "Antigravity ACP Server"
 							: "antigravity-acp",
 					version: "1.0.0",
@@ -180,6 +182,19 @@ for await (const line of rl) {
 		}
 		send({ jsonrpc: "2.0", id, result: {} });
 	} else if (method === "session/new") {
+		if (scenario?.startsWith("cli-offline")) {
+			const sessionId = randomUUID();
+			const loggedSession = scenario === "cli-offline" ? sessionId : randomUUID();
+			const dir = path.join(process.env.HOME, ".gemini", "antigravity-cli", "log");
+			fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(
+				path.join(dir, `acp-server-20260101_000000-${process.pid}.log`),
+				`server.go:1] Starting conversation update stream for ${loggedSession}\n` +
+					'server.go:2] failed to get model config: Post "https://example.test/?token=private": proxyconnect tcp: dial tcp 127.0.0.1:12345: connect: connection refused\n',
+			);
+			send({ jsonrpc: "2.0", id, result: { sessionId, modes: sessionModes() } });
+			continue;
+		}
 		if (scenario === "cli-login-expired") {
 			send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Authentication required" } });
 			continue;

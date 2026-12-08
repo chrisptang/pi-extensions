@@ -124,6 +124,26 @@ describe("permission policy and lifecycle", () => {
 		},
 	);
 
+	it.each([
+		["cli-offline", "proxy 127.0.0.1:12345: connection refused"],
+		["cli-offline-unrelated", "could not verify permission mode"],
+	])("only reports a network failure from this session: %s", async (scenario, expected) => {
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), "acp-offline-"));
+		roots.push(home);
+		vi.stubEnv("HOME", home);
+		try {
+			const { runtime, entries } = setup(scenario, "auto", undefined, {
+				modeIds: ["default", "plan"],
+			});
+			const response = await turn(runtime, [user("hello")]);
+			expect(response.errorMessage).toContain(expected);
+			expect(response.errorMessage).not.toMatch(/permissions default|private/);
+			expect(entries().some((entry) => entry.method === "session/prompt")).toBe(false);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("refuses an unsupported restored mode and removes that binding record", async () => {
 		const initial = setup(undefined, "default");
 		const store = new AcpSessionStore(path.join(initial.root, "sessions.json"));

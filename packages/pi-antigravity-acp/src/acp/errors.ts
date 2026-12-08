@@ -2,6 +2,7 @@ export type AntigravityAcpErrorCode =
 	| "aborted"
 	| "auth"
 	| "model"
+	| "network"
 	| "protocol"
 	| "quota"
 	| "spawn"
