@@ -106,9 +106,9 @@ Run `/subagents` for the full inspection panel. See [Inspecting and terminating 
 
 ## 💬 Commands
 
-`/simplify [request]` asks the current model to simplify what you describe. For example, `/simplify make the validation logic easier to read without changing its errors`. A bare `/simplify` uses the current conversation; if the target is unclear, the model is asked to clarify.
+`/simplify [target]` reviews changed code and applies behavior-preserving cleanups. By default it reviews the branch against its upstream (falling back to `main`, then the previous commit) and includes staged and unstaged changes. To narrow or replace the scope, pass a file path, branch, or PR number, e.g. `/simplify src/parser.ts` or `/simplify #123`. For the previous free-text behavior, ask Pi directly in chat.
 
-The argument is ordinary text, not a path or Git revision. To review a branch diff, name the comparison in your request. The command does not check Git, require modified files, or start a fixed set of reviewers. The main model can use subagents as needed.
+The command asks the main model to start four parallel `explorer` jobs on the same diff: one each for reuse, simplification, efficiency, and whether the change fixes the root cause at the right level. The explorers report findings without editing; the main model verifies them, applies the in-scope fixes, and summarizes what changed or was skipped. If delegation is unavailable, the model reviews all four angles itself and reports that it did so. This is a cleanup pass, not a bug hunt.
 
 Use the command in an idle TUI or RPC session. Print and JSON modes are not supported. If multiple extensions register the name, use the numbered command shown by Pi.
 

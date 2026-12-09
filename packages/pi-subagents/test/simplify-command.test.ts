@@ -1,31 +1,47 @@
 import assert from "node:assert/strict";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { test } from "vitest";
 import { createMockContext, createMockPi } from "../../../test/support.js";
 import { registerSimplifyCommand } from "../src/simplify-command.js";
 
 for (const mode of ["tui", "rpc"] as const) {
-	test(`simplify delivers the complete free-text request without inspecting the repository in ${mode}`, async () => {
-		const mock = createMockPi({ activeTools: ["read"] });
-		const { ctx } = createMockContext({ mode, cwd: "/not-a-repository" });
-		registerSimplifyCommand(mock.pi);
-		const request = "只简化下面的表达式，不改文件：\n" + "a && ".repeat(1000) + "b";
-		await mock.commands.get("simplify")?.handler(request, ctx);
-		assert.deepEqual(mock.sentUserMessages, [
-			{ text: `Simplify according to this request:\n\n${request}`, options: undefined },
-		]);
-		assert.deepEqual((mock.pi as ExtensionAPI).getActiveTools(), ["read"]);
-		assert.equal(mock.events.size, 0);
-	});
-
-	test(`bare simplify uses the current conversation in ${mode}`, async () => {
+	test(`simplify sends the diff cleanup workflow as one user message in ${mode}`, async () => {
 		const mock = createMockPi();
 		const { ctx } = createMockContext({ mode });
 		registerSimplifyCommand(mock.pi);
-		for (const args of ["", " \t "]) await mock.commands.get("simplify")?.handler(args, ctx);
-		assert.equal(mock.sentUserMessages.length, 2);
-		for (const { text } of mock.sentUserMessages)
-			assert.match(text, /what we have been discussing/);
+		const command = mock.commands.get("simplify");
+		assert.ok(command);
+		await command.handler("", ctx);
+		const prompt = mock.sentUserMessages[0]?.text ?? "";
+		for (const rule of [
+			"git diff @{upstream}...HEAD",
+			"git diff main...HEAD",
+			"git diff HEAD~1",
+			"git diff HEAD",
+			"Reuse:",
+			"Simplification:",
+			"Efficiency:",
+			"Altitude:",
+			"subagent_spawn",
+			'agent: "explorer"',
+			"subagent_wait",
+			"single-pass",
+			"Deduplicate",
+			"intended behavior",
+		])
+			assert.ok(prompt.includes(rule), `missing ${rule}`);
+		await command.handler(" \t ", ctx);
+		assert.deepEqual(
+			mock.sentUserMessages.map(({ text }) => text),
+			[prompt, prompt],
+		);
+		for (const target of ["#123", "feature/cleanup", "src/path with spaces.ts"]) {
+			await command.handler(target, ctx);
+			assert.equal(
+				mock.sentUserMessages.at(-1)?.text,
+				`Review target: ${JSON.stringify(target)}\n\n${prompt}`,
+			);
+		}
+		assert.equal(mock.events.size, 0);
 	});
 
 	test(`simplify rejects busy sessions observably in ${mode}`, async () => {

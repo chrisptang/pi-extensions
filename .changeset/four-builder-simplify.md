@@ -2,4 +2,4 @@
 "@chrisptang/pi-subagents": minor
 ---
 
-Add `/simplify [request]` for free-text simplification requests. With no request, use the current conversation. To simplify a diff, describe it explicitly; no Git changes or fixed reviewers are required.
+Add `/simplify [target]` to review a diff for reuse, simplification, efficiency, and root-cause cleanups. Four read-only `explorer` jobs review in parallel before the main model applies behavior-preserving fixes; it reviews inline if delegation is unavailable. Pass a PR, branch, or path to select a target. Send free-text simplification requests directly in chat.
