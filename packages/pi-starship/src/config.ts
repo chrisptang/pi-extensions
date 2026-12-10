@@ -104,7 +104,7 @@ const LEGACY_CONFIG: StarshipConfig = {
 };
 
 export const BUILT_IN_EXAMPLE = String.raw`# Quiet workspace and session usage; existing custom documents keep their defaults.
-format = "$directory$git_branch$git_status$activity $fill$model$thinking\n$tokens$speed$context$cost$fill(  $session_name)"
+format = "$directory$git_branch$git_status$activity $fill$model$thinking$agent\n$tokens$speed$context$cost$fill(  $session_name)"
 
 [directory]
 format = "[$path]($style)"
@@ -141,6 +141,11 @@ style = "none"
 
 [thinking]
 format = "[ · $level]($style)"
+symbol = ""
+style = "dimmed"
+
+[agent]
+format = "[ · $name]($style)"
 symbol = ""
 style = "dimmed"
 

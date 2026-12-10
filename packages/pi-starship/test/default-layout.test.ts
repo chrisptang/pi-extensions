@@ -90,6 +90,36 @@ test("default right-aligns a muted session title beside usage and hides empty ti
 	}
 });
 
+test("default shows muted active agent after thinking, hides when absent, and shrinks on narrow rows", () => {
+	const runtime = snapshot({ agentName: "architect" });
+	const output = lines(runtime, 120);
+	assert.equal(output.length, 2);
+	assert.match(
+		output[0] ?? "",
+		/^h5-pda \/ feat\/plaintext-login {2,}gemini-3\.8-flash-high · high · architect$/u,
+	);
+	assert.equal(output[1], usage);
+
+	const roles: Array<{ role: string; text: string }> = [];
+	renderStatusline(BUILT_IN_CONFIG, runtime, 120, true, {
+		fg(role, text) {
+			roles.push({ role, text });
+			return text;
+		},
+	});
+	assert.ok(roles.some(({ role, text }) => role === "muted" && text.includes("architect")));
+
+	for (const agentName of [undefined, "", "   "]) {
+		assert.match(lines(snapshot({ agentName }), 120)[0] ?? "", /gemini-3\.8-flash-high · high$/u);
+	}
+
+	const longAgent = snapshot({ agentName: `agent-${"long-name-".repeat(8)}tail` });
+	for (const width of [80, 40, 20, 2, 1]) {
+		const rendered = lines(longAgent, width);
+		assert.ok(rendered.every((line) => visibleWidth(line) <= width));
+	}
+});
+
 test("narrow layouts shorten only environment labels and retain every usage character", () => {
 	const runtime = snapshot({
 		cwd: `/work/${"long-directory-".repeat(8)}tail`,
@@ -281,8 +311,10 @@ test("unknown usage, subscription estimates and tool costs keep their existing m
 
 test("default sanitizes terminal text before measuring and shrinking without changing raw values", () => {
 	const branch = `feat/\x1b[31munsafe\n\u202e${"界".repeat(60)}login`;
+	const rawAgent = "arch\x1b[31munsafe\n\u202eitect";
 	const runtime = snapshot({
 		gitBranch: branch,
+		agentName: rawAgent,
 		sessionName: "Title\x1b[31munsafe\n\u202eend",
 		activeTools: new Map([["bash\n\x1b]0;bad\x07", 1]]),
 	});
@@ -291,6 +323,7 @@ test("default sanitizes terminal text before measuring and shrinking without cha
 	assert.equal(output.join("").includes(String.fromCharCode(27)), false);
 	assert.equal(output.join("").includes("\u202e"), false);
 	assert.equal(runtime.gitBranch, branch);
+	assert.equal(runtime.agentName, rawAgent);
 	assert.equal(runtime.sessionName, "Title\x1b[31munsafe\n\u202eend");
 	assert.match(output.join(""), /login/u);
 	for (const width of [1, 2, 3]) {
@@ -301,13 +334,19 @@ test("default sanitizes terminal text before measuring and shrinking without cha
 	}
 });
 
-test("saved quiet layouts keep their theme and sizing without enabling speed", () => {
-	const previousDocument = BUILT_IN_EXAMPLE.replace("$tokens$speed", "$tokens");
+test("saved quiet layouts keep their theme and sizing without enabling speed or agent", () => {
+	const previousDocument = BUILT_IN_EXAMPLE.replace("$tokens$speed", "$tokens").replace(
+		"$thinking$agent",
+		"$thinking",
+	);
 	const { config, diagnostics } = validateConfigDocument("/previous.toml", previousDocument);
 	assert.deepEqual(diagnostics, []);
 	const previousUsage = usage.replace(" · 1.25s 50.0 t/s 00:31", "");
 	const roles: Array<{ role: string; text: string }> = [];
-	const runtime = snapshot({ sessionName: "A very long session title for the remaining space" });
+	const runtime = snapshot({
+		agentName: "architect",
+		sessionName: "A very long session title for the remaining space",
+	});
 	const rendered = renderStatusline(config, runtime, 80, true, {
 		fg(role, text) {
 			roles.push({ role, text });
@@ -318,7 +357,7 @@ test("saved quiet layouts keep their theme and sizing without enabling speed", (
 	assert.equal(output.length, 2);
 	assert.ok(output[1]?.startsWith(previousUsage));
 	assert.match(output[1] ?? "", /…/u);
-	assert.doesNotMatch(output.join("\n"), /t\/s|agy\//u);
+	assert.doesNotMatch(output.join("\n"), /t\/s|agy\/|architect/u);
 	assert.ok(roles.some(({ role, text }) => role === "muted" && text.includes("↑")));
 	assert.ok(output.every((line) => visibleWidth(line) <= 80));
 });

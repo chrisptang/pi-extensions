@@ -42,6 +42,8 @@ const REFRESH_INTERVAL_MS = 30_000;
 const GITHUB_PR_REFRESH_INTERVAL_MS = 60_000;
 const EVENT_DEBOUNCE_MS = 250;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const SESSION_AGENT_QUERY_CHANNEL = "session:agent:query:v1";
+const SESSION_AGENT_CHANGED_CHANNEL = "session:agent:changed:v1";
 
 type StarshipCommands = typeof import("./commands.js");
 let starshipCommandsPromise: Promise<StarshipCommands> | undefined;
@@ -62,6 +64,7 @@ interface RuntimeState {
 	compactionStartedAt?: number;
 	uiPrompt?: NonNullable<StarshipRuntimeSnapshot["uiPrompt"]>;
 	thinkingLevel: string;
+	agentName?: string;
 	pendingInputAt?: number;
 	responseStartedAt?: number;
 	responseDurationSeconds?: number;
@@ -297,6 +300,7 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		resetResponseTiming();
 		const generation = ++sessionGeneration;
 		sessionOwner = ctx.sessionManager;
+		runtime.agentName = querySessionAgent(pi, ctx.sessionManager);
 		previewLoaded = undefined;
 		menuController.abort(new DOMException("Starship session context replaced", "AbortError"));
 		menuController = new AbortController();
@@ -457,10 +461,21 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		},
 	});
 
+	pi.events.on(SESSION_AGENT_CHANGED_CHANNEL, (data) => {
+		if (!data || typeof data !== "object" || Array.isArray(data)) return;
+		const event = data as { session?: unknown; name?: unknown };
+		if (!sessionOwner || event.session !== sessionOwner) return;
+		const next = normalizeAgentName(event.name);
+		if (runtime.agentName === next) return;
+		runtime.agentName = next;
+		refresh();
+	});
+
 	pi.on("session_start", (_event, ctx) => {
 		runtime.activeTools.clear();
 		runtime.isStreaming = false;
 		runtime.uiPrompt = undefined;
+		runtime.agentName = undefined;
 		runtime.lastCompletedTool = undefined;
 		loaded = loadStarshipConfig(configPath);
 		loadedRevision += 1;
@@ -495,6 +510,7 @@ export default function piStarship(pi: ExtensionAPI, options: PiStarshipOptions 
 		runtime.activeTools.clear();
 		runtime.isStreaming = false;
 		runtime.uiPrompt = undefined;
+		runtime.agentName = undefined;
 		runtime.lastCompletedTool = undefined;
 		runtime.requestRender = undefined;
 		runtime.renderPreview = undefined;
@@ -733,6 +749,28 @@ function safeUsername(): string {
 	}
 }
 
+function normalizeAgentName(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed || undefined;
+}
+
+function querySessionAgent(pi: ExtensionAPI, session: object): string | undefined {
+	let offered: string | undefined;
+	try {
+		pi.events.emit(SESSION_AGENT_QUERY_CHANNEL, {
+			session,
+			offer(name: unknown) {
+				const normalized = normalizeAgentName(name);
+				if (normalized && offered === undefined) offered = normalized;
+			},
+		});
+	} catch {
+		return undefined;
+	}
+	return offered;
+}
+
 function runtimeSnapshot(
 	ctx: ExtensionContext,
 	footerData: ReadonlyFooterDataProvider,
@@ -743,6 +781,7 @@ function runtimeSnapshot(
 		homeDir: homedir(),
 		gitRoot: runtime.git?.root,
 		sessionName: ctx.sessionManager.getSessionName(),
+		agentName: runtime.agentName,
 		model: ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined,
 		thinkingLevel: runtime.thinkingLevel,
 		turnCount: userTurnCount(ctx),

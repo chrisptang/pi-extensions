@@ -854,6 +854,25 @@ test("session name renders when set, hides when unnamed, and strips terminal con
 	);
 });
 
+test("agent module renders when active, hides when absent, and strips terminal controls", () => {
+	const config = normalizeConfig({ format: "$agent" }).config;
+	assert.equal(
+		stripAnsi(renderStatusline(config, fixture({ agentName: "architect" })).ansi),
+		"@architect ",
+	);
+	assert.equal(stripAnsi(renderStatusline(config, fixture({ agentName: undefined })).ansi), "");
+	assert.equal(stripAnsi(renderStatusline(config, fixture({ agentName: "   " })).ansi), "");
+	assert.equal(
+		stripAnsi(
+			renderStatusline(
+				config,
+				fixture({ agentName: "arch\x1b]8;;https://evil.example\x07itect\x1b]8;;\x07\u202e" }),
+			).ansi,
+		),
+		"@architect ",
+	);
+});
+
 test("Git branch and commit honor Starship truncation options", () => {
 	const config = normalizeConfig({}).config;
 	config.format = "$git_branch|$git_commit";

@@ -26,6 +26,8 @@ import type { AgentRegistry } from "./agent-registry.js";
 export const MAIN_AGENT_FLAG = "agent";
 /** Flag value that starts without a main agent even when the settings file names one. */
 export const NO_MAIN_AGENT = "none";
+const SESSION_AGENT_QUERY_CHANNEL = "session:agent:query:v1";
+const SESSION_AGENT_CHANGED_CHANNEL = "session:agent:changed:v1";
 const MAX_SETTINGS_BYTES = 64 * 1024;
 
 export interface MainAgentSettings {
@@ -116,12 +118,34 @@ export function registerMainAgent(
 ): MainAgentController {
 	let settings = dependencies.settings ?? loadMainAgentSettings();
 	const lookup = dependencies.modelLookup ?? registryLookup;
+	let boundSession: ExtensionContext["sessionManager"] | undefined;
 	let current: AgentDefinition | undefined;
 	// Resolved on each session start, after the registry has rescanned the disk, so
 	// a definition edited between sessions is picked up and a bad name is reported
 	// once per session rather than retried on every turn.
 	let resolved = false;
 	let diagnostics: string[] = [];
+
+	const emitAgentChanged = (session: object, name: string | undefined): void => {
+		try {
+			pi.events.emit(SESSION_AGENT_CHANGED_CHANNEL, { session, name });
+		} catch {
+			// A misbehaving observer must not disrupt session lifecycle.
+		}
+	};
+
+	pi.events.on(SESSION_AGENT_QUERY_CHANNEL, (data) => {
+		if (!data || typeof data !== "object" || Array.isArray(data)) return;
+		const request = data as { session?: unknown; offer?: unknown };
+		if (request.session !== boundSession || !current?.name || typeof request.offer !== "function") {
+			return;
+		}
+		try {
+			request.offer(current.name);
+		} catch {
+			// A failing observer must not interrupt sibling listeners.
+		}
+	});
 
 	pi.registerFlag(MAIN_AGENT_FLAG, {
 		type: "string",
@@ -159,8 +183,10 @@ export function registerMainAgent(
 	};
 
 	pi.on("session_start", async (event, ctx) => {
+		boundSession = ctx.sessionManager;
 		settings = dependencies.settings ?? loadMainAgentSettings();
 		const definition = resolve();
+		emitAgentChanged(ctx.sessionManager, definition?.name);
 		// A session start is rare enough that every problem is worth a warning.
 		for (const line of diagnostics) ctx.ui.notify(line, "warning");
 		if (!definition) return;
@@ -169,6 +195,15 @@ export function registerMainAgent(
 		if (event.reason !== "startup" && event.reason !== "new") return;
 		await applyModel(pi, ctx, definition, lookup(ctx));
 		if (definition.thinkingLevel) pi.setThinkingLevel(definition.thinkingLevel);
+	});
+
+	pi.on("session_shutdown", (_event, ctx) => {
+		if (ctx.sessionManager !== boundSession) return;
+		const previous = boundSession;
+		boundSession = undefined;
+		current = undefined;
+		resolved = false;
+		emitAgentChanged(previous, undefined);
 	});
 
 	// Appended every turn rather than once, so the persona survives compaction and

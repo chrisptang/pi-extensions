@@ -25,10 +25,16 @@ export function renderStatusline(
 	trueColor = true,
 	theme?: Pick<Theme, "fg">,
 ): RenderedStatusline<ModuleName> {
-	const includesSpeed = config.format === BUILT_IN_CONFIG.format;
+	const quietWithoutAgent = BUILT_IN_CONFIG.format.replace("$agent", "");
+	const quietWithoutSpeed = BUILT_IN_CONFIG.format.replace("$speed", "");
+	const quietWithoutAgentOrSpeed = quietWithoutAgent.replace("$speed", "");
+	const includesSpeed =
+		config.format === BUILT_IN_CONFIG.format || config.format === quietWithoutAgent;
 	// Saved quiet layouts keep their theme and sizing without opting into new metrics.
 	const defaultLayout =
-		includesSpeed || config.format === BUILT_IN_CONFIG.format.replace("$speed", "");
+		includesSpeed ||
+		config.format === quietWithoutSpeed ||
+		config.format === quietWithoutAgentOrSpeed;
 	const palette = activePalette(config);
 	const modules = {} as Record<ModuleName, StyledChunk[]>;
 	const layoutModules = {} as Record<ModuleName, LayoutChunk[]>;
@@ -78,7 +84,7 @@ export function renderStatusline(
 
 	if (defaultLayout) {
 		fitDefaultEnvironment(modules, width, includesSpeed);
-		for (const name of ["directory", "session_name", "git_branch", "model"] as const) {
+		for (const name of ["directory", "session_name", "git_branch", "model", "agent"] as const) {
 			layoutModules[name] = modules[name];
 		}
 	}

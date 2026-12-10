@@ -216,6 +216,69 @@ test("an unavailable model is reported and the session keeps its own", async () 
 	assert.match(beforeAgentStart(mock, "P")?.systemPrompt ?? "", /You are the architect/);
 });
 
+test("session agent protocol announces main agent on start, answers bound-session queries, and clears on shutdown", async () => {
+	const changes: Array<{ session: unknown; name: unknown }> = [];
+	const mock = createMockPi();
+	mock.eventBus.on("session:agent:changed:v1", (data) => {
+		const payload = data as { session: unknown; name: unknown };
+		changes.push({ session: payload.session, name: payload.name });
+	});
+	const sessionManager = {
+		getSessionId: () => "session-main",
+		getSessionName: () => undefined,
+		getBranch: () => [],
+		getEntries: () => [],
+	};
+	const context = createMockContext({
+		sessionManager,
+		model: { provider: "test-provider", id: "test-model" },
+		modelRegistry: {
+			getProviderAuthStatus: () => ({ configured: true, source: "environment" as const }),
+			getRegisteredProviderIds: () => [],
+		},
+	});
+	const empty = () => ({ skills: new Map(), diagnostics: [] });
+	subagents(mock.pi, {
+		seedAgents: () => undefined,
+		skills: new SkillRegistry(empty, empty),
+		agents: registry(architect()),
+		mainAgent: { settings: settings("architect") },
+	});
+	activeSessions.push({ mock, context });
+
+	await emit(mock, "session_start", { reason: "startup" }, context.ctx);
+	assert.deepEqual(changes, [{ session: sessionManager, name: "architect" }]);
+
+	// Querying the bound session returns the active main agent; foreign and malformed queries do not.
+	const offered: string[] = [];
+	mock.eventBus.emit("session:agent:query:v1", {
+		session: sessionManager,
+		offer: (name: string) => offered.push(name),
+	});
+	mock.eventBus.emit("session:agent:query:v1", {
+		session: {},
+		offer: (name: string) => offered.push(name),
+	});
+	mock.eventBus.emit("session:agent:query:v1", null);
+	mock.eventBus.emit("session:agent:query:v1", {
+		session: sessionManager,
+		offer: () => {
+			throw new Error("observer boom");
+		},
+	});
+	assert.deepEqual(offered, ["architect"]);
+
+	// Shutdown clears the bound session and publishes undefined.
+	await emit(mock, "session_shutdown", { reason: "quit" }, context.ctx);
+	assert.deepEqual(changes.at(-1), { session: sessionManager, name: undefined });
+	const afterShutdown: string[] = [];
+	mock.eventBus.emit("session:agent:query:v1", {
+		session: sessionManager,
+		offer: (name: string) => afterShutdown.push(name),
+	});
+	assert.deepEqual(afterShutdown, []);
+});
+
 function settings(mainAgent: string): MainAgentSettings {
 	return { mainAgent, source: path.join(root, "subagents.json"), diagnostics: [] };
 }

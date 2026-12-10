@@ -1081,3 +1081,94 @@ function deferred<T>() {
 async function flushAsync() {
 	await new Promise((resolve) => setImmediate(resolve));
 }
+
+test("session agent protocol queries on start, updates live, ignores foreign sessions, and clears on shutdown", async (t) => {
+	useLifecycleConfig(t, "format = '$agent'\n");
+	const mock = createMockPi();
+	const sessionManager = {
+		getSessionId: () => "session-1",
+		getSessionName: () => undefined,
+		getBranch: () => [],
+		getEntries: () => [],
+	};
+	const foreignSessionManager = {
+		getSessionId: () => "session-2",
+		getSessionName: () => undefined,
+		getBranch: () => [],
+		getEntries: () => [],
+	};
+	let activeProviderName: string | undefined = "architect";
+	mock.eventBus.on("session:agent:query:v1", (data) => {
+		const request = data as { session?: unknown; offer?: (name: string) => void };
+		if (request.session === sessionManager && activeProviderName) {
+			request.offer?.(activeProviderName);
+		}
+	});
+	piStarship(mock.pi);
+
+	const context = createMockContext({ mode: "tui", sessionManager });
+	let renders = 0;
+	let footer: ReturnType<FooterFactory> | undefined;
+	const footerData = {
+		getGitBranch: () => null,
+		getExtensionStatuses: () => new Map<string, string>(),
+		onBranchChange: () => () => undefined,
+	};
+
+	try {
+		await emit(mock.events, "session_start", {}, context.ctx);
+		footer = (context.footer as FooterFactory)(
+			{
+				requestRender() {
+					renders += 1;
+				},
+			},
+			{ fg: (_role, text) => text },
+			footerData,
+		);
+		assert.equal(stripAnsi(footer.render(80).join("")), "@architect ");
+
+		// Foreign session and malformed updates do not change the active footer.
+		mock.eventBus.emit("session:agent:changed:v1", {
+			session: foreignSessionManager,
+			name: "intruder",
+		});
+		mock.eventBus.emit("session:agent:changed:v1", null);
+		assert.equal(stripAnsi(footer.render(80).join("")), "@architect ");
+		assert.equal(renders, 0);
+
+		// Live update for the active session refreshes the footer.
+		activeProviderName = "lead";
+		mock.eventBus.emit("session:agent:changed:v1", {
+			session: sessionManager,
+			name: "lead",
+		});
+		assert.equal(stripAnsi(footer.render(80).join("")), "@lead ");
+		assert.equal(renders, 1);
+
+		// session_tree re-installs the footer and re-queries the active agent.
+		await emit(mock.events, "session_tree", {}, context.ctx);
+		footer.dispose();
+		footer = (context.footer as FooterFactory)(
+			{
+				requestRender() {
+					renders += 1;
+				},
+			},
+			{ fg: (_role, text) => text },
+			footerData,
+		);
+		assert.equal(stripAnsi(footer.render(80).join("")), "@lead ");
+
+		// Clearing the agent hides the module again.
+		activeProviderName = undefined;
+		mock.eventBus.emit("session:agent:changed:v1", {
+			session: sessionManager,
+			name: undefined,
+		});
+		assert.equal(stripAnsi(footer.render(80).join("")), "");
+	} finally {
+		footer?.dispose();
+		await emit(mock.events, "session_shutdown", {}, context.ctx);
+	}
+});

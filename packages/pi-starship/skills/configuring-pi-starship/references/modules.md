@@ -10,6 +10,7 @@ Use this authoritative public reference whenever a question or change involves a
 | `provider` | `$symbol`, `$provider` | Current model provider |
 | `model` | `$symbol`, `$model` | Current model name |
 | `thinking` | `$symbol`, `$level` | Thinking level |
+| `agent` | `$symbol`, `$name` | Active session agent name |
 | `directory` | `$symbol`, `$path`, `$full_path` | Current working directory |
 | `session_name` | `$symbol`, `$name` | Current session display name |
 | `git_worktree` | `$symbol`, `$name`, `$path` | Linked worktree name and top-level path |

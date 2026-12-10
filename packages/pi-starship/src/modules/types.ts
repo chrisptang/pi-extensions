@@ -83,6 +83,7 @@ export interface StarshipRuntimeSnapshot {
 	homeDir?: string;
 	gitRoot?: string;
 	sessionName?: string;
+	agentName?: string;
 	model?: { provider: string; id: string };
 	thinkingLevel: string;
 	turnCount: number;

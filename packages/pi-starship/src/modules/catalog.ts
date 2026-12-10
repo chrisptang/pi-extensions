@@ -1,4 +1,5 @@
 import { activityModule } from "./activity.js";
+import { agentModule } from "./agent.js";
 import { brandModule } from "./brand.js";
 import { cacheModule } from "./cache.js";
 import { cloudModules } from "./cloud.js";
@@ -34,6 +35,7 @@ const MODULE_IMPLEMENTATIONS = [
 	providerModule,
 	modelModule,
 	thinkingModule,
+	agentModule,
 	directoryModule,
 	sessionNameModule,
 	gitWorktreeModule,
@@ -66,6 +68,7 @@ export type ModuleName = (typeof MODULE_IMPLEMENTATIONS)[number]["name"];
 
 const MODULE_DESCRIPTIONS = {
 	activity: "Current Pi activity, extension UI wait, or most recently completed tool.",
+	agent: "Active session agent name.",
 	aws: "Active AWS profile and region.",
 	azure: "Active Azure subscription and optional username.",
 	brand: "pi-starship brand mark.",

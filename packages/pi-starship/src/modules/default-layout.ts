@@ -15,12 +15,14 @@ export function fitDefaultEnvironment(
 		"activity",
 		"model",
 		"thinking",
+		"agent",
 	] as const;
 	let overflow = environment.reduce((total, name) => total + chunkWidth(modules[name]), 1) - width;
 	for (const [name, minimum] of [
 		["directory", 12],
 		["git_branch", 23],
 		["model", 20],
+		["agent", 12],
 	] as const) {
 		if (overflow <= 0) break;
 		const current = chunkWidth(modules[name]);
