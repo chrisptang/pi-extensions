@@ -26,10 +26,13 @@ export default function history(pi: ExtensionAPI): void {
 		const seed = entries.slice(-EDITOR_HISTORY_LIMIT);
 
 		// Installing an editor factory is the only supported way to reach the
-		// editor's history. The subclass changes nothing else, so every native
-		// behavior Pi wires onto a custom editor is preserved.
+		// editor's history. Read `getEditorComponent()` after the dynamic import so
+		// any editor factory installed earlier in the session is wrapped rather than
+		// replaced.
 		const { createHistoryEditorFactory } = await import("./editor.js");
-		ctx.ui.setEditorComponent(createHistoryEditorFactory(seed));
+		const previousFactory =
+			typeof ctx.ui.getEditorComponent === "function" ? ctx.ui.getEditorComponent() : undefined;
+		ctx.ui.setEditorComponent(createHistoryEditorFactory(seed, previousFactory));
 	});
 
 	pi.on("input", async (event, ctx) => {

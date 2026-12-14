@@ -62,7 +62,7 @@ Everything your prompts contain is stored as plain text in the user-local SQLite
 ## 🚧 Limitations
 
 - Pi's editor caps its in-memory history at 100 entries, so although 1000 prompts are kept on disk, only the most recent 100 are reachable with Up. `/history` reports both numbers.
-- Restoring history installs a custom editor component through Pi's `setEditorComponent` API. Another extension that installs its own editor in the same session replaces this one, and whichever runs last wins; recording to disk continues either way.
+- Restoring history chains onto any existing editor factory returned by `getEditorComponent()` through Pi's `setEditorComponent` API. Another extension that replaces the editor afterward without chaining overwrites the seeded editor; recording to disk continues either way.
 - History is restored at session start. Prompts typed in a different session that is still running do not appear until the next session begins.
 - A prompt is recorded when submitted, whether or not the agent answers successfully.
 

@@ -51,6 +51,7 @@ const sendInput = async (harness: Harness, text: string, ctx: unknown, source = 
 function recordingContext(cwd: string, overrides: Record<string, unknown> = {}) {
 	const created = createMockContext({ cwd, mode: "tui", hasUI: true, ...overrides });
 	let factory: unknown;
+	(created.ctx as { ui: Record<string, unknown> }).ui.getEditorComponent = () => factory;
 	(created.ctx as { ui: Record<string, unknown> }).ui.setEditorComponent = (value: unknown) => {
 		factory = value;
 	};
@@ -58,6 +59,9 @@ function recordingContext(cwd: string, overrides: Record<string, unknown> = {}) 
 		...created,
 		get editorFactory() {
 			return factory;
+		},
+		set editorFactory(value: unknown) {
+			factory = value;
 		},
 	};
 }
@@ -120,6 +124,29 @@ test("session start installs an editor factory when history exists", async () =>
 	const context = recordingContext(cwd);
 	await startSession(harness, context.ctx);
 	assert.equal(typeof context.editorFactory, "function");
+});
+
+test("session start chains onto an editor factory already registered on ctx.ui", async () => {
+	const cwd = workspace(["oldest", "newest"]);
+	const harness = createMockPi();
+	history(harness.pi);
+	const context = recordingContext(cwd);
+	const seeded: string[] = [];
+	const existingEditor = {
+		getText: () => "",
+		setText() {},
+		handleInput() {},
+		render: () => [],
+		invalidate() {},
+		addToHistory(entry: string) {
+			seeded.push(entry);
+		},
+	};
+	context.editorFactory = () => existingEditor;
+	await startSession(harness, context.ctx);
+	const created = (context.editorFactory as (...args: unknown[]) => unknown)({}, {}, {});
+	assert.equal(created, existingEditor);
+	assert.deepEqual(seeded, ["oldest", "newest"]);
 });
 
 test("no editor is installed when there is nothing to restore", async () => {

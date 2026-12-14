@@ -30,14 +30,43 @@ test("stored prompts are replayed oldest first", () => {
 	assert.deepEqual(constructed[0]?.seeded, ["oldest", "middle", "newest"]);
 });
 
-test("the editor receives Pi's tui, theme, and keybindings unchanged", () => {
+test("the default custom editor preserves embedWorkingStatus and forwards Pi arguments", () => {
 	constructed.length = 0;
 	const tui = { id: "tui" };
 	const theme = { id: "theme" };
 	const keybindings = { id: "keybindings" };
 	const factory = createHistoryEditorFactory(["only"]);
 	factory(tui as never, theme as never, keybindings as never);
-	assert.deepEqual(constructed[0]?.args, [tui, theme, keybindings]);
+	assert.deepEqual(constructed[0]?.args, [tui, theme, keybindings, { embedWorkingStatus: true }]);
+});
+
+test("chains onto an existing editor factory without replacing it", () => {
+	constructed.length = 0;
+	const seeded: string[] = [];
+	const existingArgs: unknown[] = [];
+	const existingEditor = {
+		getText: () => "",
+		setText() {},
+		handleInput() {},
+		render: () => [],
+		invalidate() {},
+		addToHistory(text: string) {
+			seeded.push(text);
+		},
+	};
+	const previousFactory = (...args: unknown[]) => {
+		existingArgs.push(...args);
+		return existingEditor;
+	};
+	const tui = { id: "tui" };
+	const theme = { id: "theme" };
+	const keybindings = { id: "keybindings" };
+	const factory = createHistoryEditorFactory(["first", "second"], previousFactory as never);
+	const editor = factory(tui as never, theme as never, keybindings as never);
+	assert.equal(editor, existingEditor);
+	assert.equal(constructed.length, 0);
+	assert.deepEqual(existingArgs, [tui, theme, keybindings]);
+	assert.deepEqual(seeded, ["first", "second"]);
 });
 
 test("an empty history still produces a usable editor", () => {
