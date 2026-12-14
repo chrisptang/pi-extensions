@@ -12,6 +12,7 @@ import {
 	resolveLegacyConfigPath,
 	resolvePiAgentDir,
 	savePermissionMode,
+	savePiToolsOnly,
 	saveToolActivityMode,
 } from "../src/config.js";
 
@@ -57,6 +58,7 @@ describe("settings loading", () => {
 			permissions: "yolo",
 			toolActivity: "compact",
 			nativeWorkflows: false,
+			piToolsOnly: true,
 		});
 		expect(fs.readdirSync(agentDir)).toEqual([]);
 	});
@@ -81,12 +83,18 @@ describe("settings loading", () => {
 		const file = path.join(directory, "settings.json");
 		fs.writeFileSync(
 			file,
-			JSON.stringify({ permissions: "bogus", toolActivity: "bogus", nativeWorkflows: "true" }),
+			JSON.stringify({
+				permissions: "bogus",
+				toolActivity: "bogus",
+				nativeWorkflows: "true",
+				piToolsOnly: "false",
+			}),
 		);
 		expect(loadConfig(file)).toEqual({
 			permissions: "yolo",
 			toolActivity: "compact",
 			nativeWorkflows: false,
+			piToolsOnly: true,
 		});
 
 		fs.writeFileSync(file, "{not json");
@@ -103,6 +111,19 @@ describe("settings loading", () => {
 		}
 		fs.writeFileSync(file, JSON.stringify({ nativeWorkflows: true }));
 		expect(loadConfig(file).nativeWorkflows).toBe(true);
+	});
+
+	it("defaults piToolsOnly to true and persists explicit boolean overrides", () => {
+		const directory = tempDirectory("antigravity-acp-pi-tools-only-");
+		const file = path.join(directory, "settings.json");
+		for (const value of [undefined, "false", 0, null]) {
+			fs.writeFileSync(file, JSON.stringify({ piToolsOnly: value }));
+			expect(loadConfig(file).piToolsOnly).toBe(true);
+		}
+		savePiToolsOnly(false, file);
+		expect(loadConfig(file).piToolsOnly).toBe(false);
+		savePiToolsOnly(true, file);
+		expect(loadConfig(file).piToolsOnly).toBe(true);
 	});
 });
 
@@ -136,6 +157,7 @@ describe("settings persistence", () => {
 			permissions: "default",
 			toolActivity: "full",
 			nativeWorkflows: true,
+			piToolsOnly: true,
 		});
 	});
 

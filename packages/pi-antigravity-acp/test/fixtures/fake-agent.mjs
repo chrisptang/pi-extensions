@@ -467,7 +467,7 @@ for await (const line of rl) {
 			});
 		// agy reports the context size after each inference; setup sends used: 0.
 		const usageUpdate = (used) => notify({ sessionUpdate: "usage_update", used, size: 1048576 });
-		if (text === "emit tool activity") {
+		if (text === "emit tool activity" || text.endsWith("\nemit tool activity")) {
 			notify({
 				sessionUpdate: "agent_thought_chunk",
 				content: { type: "text", text: "Reasoning" },

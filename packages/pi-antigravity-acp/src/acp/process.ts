@@ -24,6 +24,8 @@ export interface AntigravityProcessOptions {
 	command?: string;
 	args?: string[];
 	env?: NodeJS.ProcessEnv;
+	/** Restrict `agy acp` to Pi's MCP bridge by passing `--agent pi-tools-only`. */
+	piToolsOnly?: boolean;
 	/** Overrides the credential-storage resolution seams (keychain probe and
 	 * token path) in tests; production callers leave this unset. */
 	credentialStorage?: Omit<CredentialStorageOptions, "env">;
@@ -139,6 +141,10 @@ export class AntigravityProcess {
 	private closing?: Promise<void>;
 
 	constructor(options: AntigravityProcessOptions) {
+		const env = applyCredentialStorageEnvironment(
+			applyDefaultTlsEnvironment(applyAcpProxyEnvironment(options.env ?? process.env)),
+			options.credentialStorage ?? {},
+		);
 		let command: string;
 		let args: string[];
 		if (options.command) {
@@ -148,7 +154,7 @@ export class AntigravityProcess {
 			const nodeBinary = resolveNodeBinary(options.env?.NODE, options.env ?? process.env);
 			const launch = options.entryPath
 				? { command: nodeBinary, args: [options.entryPath, ...(options.args ?? [])] }
-				: resolveAntigravityAcpLaunch();
+				: resolveAntigravityAcpLaunch({ piToolsOnly: options.piToolsOnly, env });
 			command = nodeBinary;
 			args = [resolveSupervisorEntry(), "--command", launch.command, ...launch.args];
 		}
@@ -157,10 +163,6 @@ export class AntigravityProcess {
 			resolveExit = resolve;
 		});
 
-		const env = applyCredentialStorageEnvironment(
-			applyDefaultTlsEnvironment(applyAcpProxyEnvironment(options.env ?? process.env)),
-			options.credentialStorage ?? {},
-		);
 		const child = spawn(command, args, {
 			cwd: path.resolve(options.cwd),
 			env,

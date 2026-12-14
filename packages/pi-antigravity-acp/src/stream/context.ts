@@ -73,6 +73,7 @@ export function buildPromptParts(
 	context: Context,
 	fresh: boolean,
 	unseenStart?: number,
+	extraInstructions?: string,
 ): PromptParts {
 	const latestIndex = findLatestUserIndex(context.messages);
 	if (latestIndex < 0)
@@ -110,6 +111,7 @@ export function buildPromptParts(
 		const sections: string[] = [];
 		const instructions = currentSystemInstructions(context);
 		if (instructions) sections.push(`# Pi session instructions\n\n${instructions}`);
+		if (extraInstructions) sections.push(extraInstructions);
 		const history = boundedSection(
 			HISTORY_HEADING,
 			historyEntries(context.messages, 0, historyEnd, latestIndex, pinStart),

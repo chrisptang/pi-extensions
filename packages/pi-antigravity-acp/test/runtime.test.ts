@@ -428,6 +428,50 @@ describe("AntigravityRuntime", () => {
 		}
 	});
 
+	it("does not restore a persisted ACP session saved under a different piToolsOnly mode", async () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "antigravity-runtime-pitools-"));
+		const store = new AcpSessionStore(path.join(directory, "sessions.json"));
+		const factory = (options: ConstructorParameters<typeof AntigravityAcpConnection>[0]) =>
+			new AntigravityAcpConnection({ ...options, command: process.execPath, args: [fakeAgent] });
+		const firstRuntime = new AntigravityRuntime(factory, "yolo", store, { piToolsOnly: false });
+		try {
+			const firstContext: Context = {
+				messages: [{ role: "user", content: "first", timestamp: 1 }],
+			};
+			const first = firstRuntime.stream(model, firstContext, {
+				sessionId: "persisted-mode-switch",
+				apiKey: "test-key",
+			});
+			const firstEvents = [];
+			for await (const event of first.stream) firstEvents.push(event);
+			const done = firstEvents.at(-1);
+			if (done?.type !== "done") throw new Error("first turn did not complete");
+			await firstRuntime.close();
+
+			const secondRuntime = new AntigravityRuntime(factory, "yolo", store, { piToolsOnly: true });
+			try {
+				const second = secondRuntime.stream(
+					model,
+					{
+						messages: [
+							...firstContext.messages,
+							done.message,
+							{ role: "user", content: "second", timestamp: 2 },
+						],
+					},
+					{ sessionId: "persisted-mode-switch", apiKey: "test-key" },
+				);
+				for await (const _event of second.stream) void _event;
+				expect((await secondRuntime.snapshot()).processes[0]?.restored).toBe(false);
+			} finally {
+				await secondRuntime.close();
+			}
+		} finally {
+			await firstRuntime.close();
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
 	it("recreates the ACP session when the owned Pi prefix changes", async () => {
 		const runtime = new AntigravityRuntime(
 			(options) =>

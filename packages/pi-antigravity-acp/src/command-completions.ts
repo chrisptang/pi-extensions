@@ -17,6 +17,11 @@ const SUBCOMMANDS = [
 		description: "Configure tool progress display",
 		options: ["off", "compact", "full"],
 	},
+	{
+		name: "tools",
+		description: "Choose whether to disable Antigravity built-in tools",
+		options: ["pi-only", "all"],
+	},
 ] as const;
 
 export function completeAntigravityArguments(prefix: string) {

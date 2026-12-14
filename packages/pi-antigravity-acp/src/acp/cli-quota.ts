@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
-import fs from "node:fs";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { resolveAntigravityAcpLaunch } from "./antigravity.js";
+import { resolveAntigravityAcpLaunch, unwrapAgyAcpWrapper } from "./antigravity.js";
 import { providerAcpEnvironment } from "./credential-storage.js";
 import { AntigravityAcpError, abortError } from "./errors.js";
 import {
@@ -31,11 +30,6 @@ const report = z.object({
 	}),
 });
 
-// Only unwrap a plain exec: a wrapper that selects another profile or host must not report
-// the local CLI account's quota. Never evaluate the wrapper or guess another binary on PATH.
-const plainWrapper =
-	/^#!\/bin\/(?:ba)?sh\r?\nexec (?:"(\/[^"\\$`\r\n]*\/agy)"|(\/[-./\w+]+\/agy|agy)) acp "\$@"(?:\r?\n)?$/u;
-
 export async function readCliQuota(
 	cwd: string,
 	signal: AbortSignal,
@@ -44,14 +38,13 @@ export async function readCliQuota(
 	const { command, args } = resolveAntigravityAcpLaunch();
 	let binary = command;
 	if (args[0] !== "acp") {
-		const wrapper =
-			fs.statSync(command).size <= 4096 && plainWrapper.exec(fs.readFileSync(command, "utf8"));
-		if (!wrapper)
+		const unwrapped = unwrapAgyAcpWrapper(command);
+		if (!unwrapped)
 			throw new AntigravityAcpError(
 				"spawn",
 				"Cannot identify agy in this ACP launcher. Run agy --print /usage with the same CLI profile.",
 			);
-		binary = wrapper[1] ?? wrapper[2];
+		binary = unwrapped;
 	}
 
 	const env = applyDefaultTlsEnvironment(applyAcpProxyEnvironment(providerAcpEnvironment()));

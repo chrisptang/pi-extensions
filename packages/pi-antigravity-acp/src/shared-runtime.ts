@@ -26,6 +26,7 @@ export function acquireSharedRuntime(
 		const config = loadConfig();
 		const runtime = new AntigravityRuntime(connectionFactory, config.permissions, undefined, {
 			toolActivityMode: config.toolActivity,
+			piToolsOnly: config.piToolsOnly,
 		});
 		shared = {
 			runtime,

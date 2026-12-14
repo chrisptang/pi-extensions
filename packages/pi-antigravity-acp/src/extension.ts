@@ -15,6 +15,7 @@ import {
 	type PermissionMode,
 	permissionModeLabel,
 	savePermissionMode,
+	savePiToolsOnly,
 	saveToolActivityMode,
 } from "./config.js";
 import {
@@ -204,10 +205,36 @@ export function registerAntigravityAcp(
 				ctx.ui.notify(`Antigravity tool activity: ${requested}`, "info");
 				return;
 			}
+			if (command === "tools" || command.startsWith("tools ")) {
+				let requested = command.slice("tools".length).trim().toLowerCase();
+				if (!requested) {
+					const choices = [
+						"pi-only — disable Antigravity built-in tools and expose only Pi MCP tools (default)",
+						"all — allow both Antigravity built-in tools and Pi MCP tools",
+					];
+					const selected = await ctx.ui.select("Antigravity tools mode", choices);
+					if (!selected) return;
+					requested = selected.split(" ", 1)[0] ?? "";
+				}
+				if (requested !== "pi-only" && requested !== "all") {
+					ctx.ui.notify("Usage: /agy-acp tools [pi-only|all]", "warning");
+					return;
+				}
+				const piToolsOnly = requested === "pi-only";
+				await runtime.setPiToolsOnly(piToolsOnly);
+				savePiToolsOnly(piToolsOnly);
+				ctx.ui.notify(
+					piToolsOnly
+						? "Antigravity tools: pi-only (built-in tools disabled; warm sessions reset)."
+						: "Antigravity tools: all (built-in tools enabled; warm sessions reset).",
+					"info",
+				);
+				return;
+			}
 			const verbose = command === "doctor --verbose";
 			if (command !== "doctor" && command !== "status" && !verbose) {
 				ctx.ui.notify(
-					"Usage: /agy-acp [setup|doctor|status|quota|logout|account|qualify|permissions|tool-activity]",
+					"Usage: /agy-acp [setup|doctor|status|quota|logout|account|qualify|permissions|tool-activity|tools]",
 					"warning",
 				);
 				return;
@@ -231,6 +258,7 @@ export function registerAntigravityAcp(
 					`Credential storage (preflight): ${cliLogin ? "managed by agy" : describeCredentialStorage({ env: providerAcpEnvironment() })}`,
 					`Requested permission mode: ${permissionModeLabel(snapshot.permissionMode)}`,
 					`Tool activity mode: ${snapshot.toolActivityMode}`,
+					`Tools mode: ${snapshot.piToolsOnly ? "pi-only" : "all"}`,
 					`Active bindings: ${snapshot.bindings}`,
 					formatMetrics(snapshot.metrics),
 					...snapshot.processes.flatMap((item) => [

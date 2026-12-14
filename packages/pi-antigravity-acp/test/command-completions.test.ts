@@ -13,6 +13,7 @@ describe("Antigravity command argument completion", () => {
 			"logout",
 			"permissions",
 			"tool-activity",
+			"tools",
 		]);
 		expect(items.every((item) => "description" in item && item.description)).toBe(true);
 	});
@@ -28,9 +29,11 @@ describe("Antigravity command argument completion", () => {
 			["permissions default", "permissions auto-edit", "permissions auto", "permissions yolo"],
 		],
 		["tool-activity ", ["tool-activity off", "tool-activity compact", "tool-activity full"]],
+		["tools ", ["tools pi-only", "tools all"]],
 		["doctor ", ["doctor --verbose"]],
 		["permissions a", ["permissions auto-edit", "permissions auto"]],
 		["tool-activity f", ["tool-activity full"]],
+		["tools p", ["tools pi-only"]],
 		["doctor --v", ["doctor --verbose"]],
 		["  permissions   a", ["permissions auto-edit", "permissions auto"]],
 	])("completes %j with full replacement arguments", (prefix, expected) => {

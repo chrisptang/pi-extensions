@@ -11,6 +11,7 @@ export interface AntigravityAcpConfig {
 	permissions: PermissionMode;
 	toolActivity: ToolActivityMode;
 	nativeWorkflows: boolean;
+	piToolsOnly: boolean;
 }
 
 export function resolvePiAgentDir(): string {
@@ -43,6 +44,7 @@ const DEFAULTS: AntigravityAcpConfig = {
 	permissions: "yolo",
 	toolActivity: "compact",
 	nativeWorkflows: false,
+	piToolsOnly: true,
 };
 
 function readSettingsObject(file: string): Record<string, unknown> | undefined {
@@ -80,6 +82,8 @@ export function loadConfig(file = resolveConfigPath()): AntigravityAcpConfig {
 				? parsed.toolActivity
 				: DEFAULTS.toolActivity,
 			nativeWorkflows: parsed.nativeWorkflows === true,
+			piToolsOnly:
+				typeof parsed.piToolsOnly === "boolean" ? parsed.piToolsOnly : DEFAULTS.piToolsOnly,
 		};
 	}
 	return { ...DEFAULTS };
@@ -91,6 +95,10 @@ export function savePermissionMode(mode: PermissionMode, file = resolveConfigPat
 
 export function saveToolActivityMode(mode: ToolActivityMode, file = resolveConfigPath()): void {
 	writeSettings(file, { toolActivity: mode });
+}
+
+export function savePiToolsOnly(enabled: boolean, file = resolveConfigPath()): void {
+	writeSettings(file, { piToolsOnly: enabled });
 }
 
 /**

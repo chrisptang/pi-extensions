@@ -43,6 +43,7 @@ let log: string;
 let registry: FakeProviderRegistry;
 let loaded: Array<{ pi: FakeExtensionApi; ctx: FakeContext }>;
 let connections: AntigravityAcpConnection[];
+let connectionOptions: Array<{ piToolsOnly?: boolean }>;
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "acp-extension-"));
@@ -56,6 +57,7 @@ beforeEach(() => {
 	registry = new Map();
 	loaded = [];
 	connections = [];
+	connectionOptions = [];
 });
 
 afterEach(async () => {
@@ -73,6 +75,7 @@ async function load(sessionId: string, events?: FakeExtensionApi["api"]["events"
 	const pi = createFakeExtensionApi(registry);
 	if (events) pi.api.events = events;
 	registerAntigravityAcp(pi.api, (options) => {
+		connectionOptions.push({ piToolsOnly: options.piToolsOnly });
 		const connection = new AntigravityAcpConnection({
 			...options,
 			command: process.execPath,
@@ -304,10 +307,90 @@ describe("extension entry point", () => {
 			permissions: "auto_edit",
 			toolActivity: "off",
 			nativeWorkflows: false,
+			piToolsOnly: true,
 		});
 		await command.handler("permissions auto", ctx as never);
 		expect(ctx.ui.notify.mock.calls.at(-1)).toEqual(["Antigravity permission mode: auto.", "info"]);
 		expect(loadConfig().permissions).toBe("auto");
+	});
+
+	it("toggles piToolsOnly via /agy-acp tools, invalidates warm sessions, and inlines MCP schemas only in pi-only mode", async () => {
+		const { Type } = await import("typebox");
+		const { pi, ctx } = await load("parent");
+		const { loadConfig } = await import("../src/config.js");
+		const command = pi.commands.get("agy-acp")!;
+		const provider = registry.get("antigravity-acp")!;
+		const codemodeTool = {
+			name: "codemode",
+			description: "Run JS code\nwith extra details",
+			parameters: Type.Object({ code: Type.String() }),
+		};
+
+		expect(loadConfig().piToolsOnly).toBe(true);
+
+		const first = await provider
+			.streamSimple(model, normalizeContext({ messages: [user("hello")], tools: [codemodeTool] }), {
+				sessionId: "parent",
+				apiKey: "test-key",
+			})
+			.result();
+		expect(first.stopReason).toBe("stop");
+		expect(connections).toHaveLength(1);
+		expect(connectionOptions[0]?.piToolsOnly).toBe(true);
+		const firstPromptEntry = fs
+			.readFileSync(log, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { method?: string; prompt?: unknown[] })
+			.find((entry) => entry.method === "session/prompt");
+		const firstContextBlock = (
+			firstPromptEntry?.prompt?.[0] as { resource?: { text?: string } } | undefined
+		)?.resource?.text;
+		expect(firstContextBlock).toContain("# Pi MCP tools (`pi-bridge`)");
+		expect(firstContextBlock).toContain("`pi_codemode`");
+		expect(firstContextBlock).toContain('"code":{"type":"string"}');
+
+		// Toggling to `all` must close the warm ACP process and persist the setting.
+		await command.handler("tools all", ctx as never);
+		expect(loadConfig().piToolsOnly).toBe(false);
+		await connections[0]!.process.exited;
+		expect(connections[0]!.process.alive).toBe(false);
+
+		fs.writeFileSync(log, "");
+		const second = await provider
+			.streamSimple(
+				model,
+				normalizeContext({
+					messages: [user("hello"), first, user("next", 2)],
+					tools: [codemodeTool],
+				}),
+				{ sessionId: "parent", apiKey: "test-key" },
+			)
+			.result();
+		expect(second.stopReason).toBe("stop");
+		expect(connections).toHaveLength(2);
+		expect(connectionOptions[1]?.piToolsOnly).toBe(false);
+		expect(fs.readFileSync(log, "utf8")).not.toContain("# Pi MCP tools (`pi-bridge`)");
+
+		await command.handler("doctor", ctx as never);
+		expect(ctx.ui.notify.mock.calls.at(-1)![0]).toContain("Tools mode: all");
+
+		// Interactive selector toggles back to pi-only and invalidates the second warm session.
+		const selectCtx = createFakeContext({
+			sessionId: "parent",
+			cwd: root,
+			selectAnswer: (labels) => labels.find((label) => label.startsWith("pi-only ")),
+		});
+		await command.handler("tools", selectCtx as never);
+		expect(loadConfig().piToolsOnly).toBe(true);
+		await connections[1]!.process.exited;
+		expect(connections[1]!.process.alive).toBe(false);
+
+		await command.handler("tools invalid", ctx as never);
+		expect(ctx.ui.notify.mock.calls.at(-1)).toEqual([
+			"Usage: /agy-acp tools [pi-only|all]",
+			"warning",
+		]);
 	});
 });
 

@@ -12,6 +12,7 @@ export interface SavedSessionRecord {
 	messageCount: number;
 	historyFingerprint: string;
 	expectedAssistantFingerprint?: string;
+	piToolsOnly?: boolean;
 	lastActive: number;
 }
 
@@ -88,6 +89,7 @@ function validRecord(value: unknown): value is SavedSessionRecord {
 		typeof record.historyFingerprint === "string" &&
 		(record.expectedAssistantFingerprint === undefined ||
 			typeof record.expectedAssistantFingerprint === "string") &&
+		(record.piToolsOnly === undefined || typeof record.piToolsOnly === "boolean") &&
 		typeof record.lastActive === "number" &&
 		Number.isFinite(record.lastActive)
 	);

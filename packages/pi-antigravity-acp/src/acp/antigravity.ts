@@ -4,13 +4,92 @@ import path from "node:path";
 
 import { AntigravityAcpError } from "./errors.js";
 
+export const PI_TOOLS_ONLY_AGENT_NAME = "pi-tools-only";
+
+const PI_TOOLS_ONLY_AGENT_MD = `---
+name: "${PI_TOOLS_ONLY_AGENT_NAME}"
+description: "Pi ACP bridge agent: disables Antigravity built-in file, shell, web, and subagent tools so workspace actions go through Pi MCP tools."
+mainAgent: true
+inheritMcp: true
+tools: []
+---
+Use only the Pi tools exposed by the \`pi-bridge\` MCP server via \`call_mcp_tool\`. Follow the Pi session instructions and tool schemas provided in the prompt.
+`;
+
 export interface AntigravityLaunch {
 	command: string;
 	args: string[];
 	source: "env" | "user-bin" | "managed" | "path";
 }
 
-export function resolveAntigravityAcpLaunch(): AntigravityLaunch {
+export interface AntigravityLaunchOptions {
+	piToolsOnly?: boolean;
+	env?: NodeJS.ProcessEnv;
+}
+
+/** Ensures `<home>/.gemini/config/agents/pi-tools-only/agent.md` exists so `agy acp --agent`
+ * strips Antigravity's built-in tools while keeping MCP bridge tools via `inheritMcp: true`.
+ * `agy` reads user agents from `<HOME>/.gemini/config/agents` rather than `GEMINI_HOME`. */
+export function ensurePiToolsOnlyAgent(env: NodeJS.ProcessEnv = process.env): string {
+	const home = env.HOME && env.HOME !== process.env.HOME ? env.HOME : os.homedir();
+	const agentFile = path.join(
+		home,
+		".gemini",
+		"config",
+		"agents",
+		PI_TOOLS_ONLY_AGENT_NAME,
+		"agent.md",
+	);
+	try {
+		if (fs.readFileSync(agentFile, "utf8") === PI_TOOLS_ONLY_AGENT_MD) {
+			return PI_TOOLS_ONLY_AGENT_NAME;
+		}
+	} catch {
+		// Create or repair below.
+	}
+	const dir = path.dirname(agentFile);
+	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const tmp = path.join(dir, `.agent.md.${process.pid}.tmp`);
+	try {
+		fs.writeFileSync(tmp, PI_TOOLS_ONLY_AGENT_MD, { mode: 0o600 });
+		fs.renameSync(tmp, agentFile);
+	} catch (error) {
+		fs.rmSync(tmp, { force: true });
+		throw error;
+	}
+	return PI_TOOLS_ONLY_AGENT_NAME;
+}
+
+// Only unwrap a plain exec forwarding "$@": a wrapper that selects another host or omits "$@"
+// is left untouched. Shared with cli-quota.ts so `agy acp` detection stays consistent.
+const PLAIN_AGY_ACP_WRAPPER =
+	/^#!\/bin\/(?:ba)?sh\r?\nexec (?:"(\/[^"\\$`\r\n]*\/agy)"|(\/[-./\w+]+\/agy|agy)) acp "\$@"(?:\r?\n)?$/u;
+
+export function unwrapAgyAcpWrapper(command: string): string | undefined {
+	try {
+		if (fs.statSync(command).size > 4096) return undefined;
+		const match = PLAIN_AGY_ACP_WRAPPER.exec(fs.readFileSync(command, "utf8"));
+		return match?.[1] ?? match?.[2];
+	} catch {
+		return undefined;
+	}
+}
+
+export function resolveAntigravityAcpLaunch(
+	options: AntigravityLaunchOptions = {},
+): AntigravityLaunch {
+	const launch = resolveBaseAntigravityAcpLaunch();
+	if (
+		options.piToolsOnly &&
+		(launch.args[0] === "acp" || unwrapAgyAcpWrapper(launch.command) !== undefined)
+	) {
+		const agent = ensurePiToolsOnlyAgent(options.env);
+		return { ...launch, args: [...launch.args, "--agent", agent] };
+	}
+	return launch;
+}
+
+function resolveBaseAntigravityAcpLaunch(): AntigravityLaunch {
 	const env = process.env.AGY_ACP_BIN?.trim();
 	if (env) {
 		const command = expandHome(env);

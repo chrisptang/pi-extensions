@@ -79,6 +79,26 @@ export class PiMcpBridge {
 		return this.tools.length === 0;
 	}
 
+	/** Compact MCP schema reference for sessions where Antigravity's built-in `read_file`
+	 * is stripped and the model cannot inspect lazy MCP schema files from disk. */
+	formatToolSchemas(): string {
+		if (this.tools.length === 0) return "";
+		const lines = [
+			"# Pi MCP tools (`pi-bridge`)",
+			"",
+			'Antigravity built-in file, shell, web, and subagent tools are disabled in this session. Call Pi tools directly via `call_mcp_tool` with `ServerName: "pi-bridge"`, `ToolName` set to one of the names below, and `Arguments` matching its JSON schema:',
+			"",
+		];
+		for (const tool of this.tools) {
+			const summary = tool.description.trim().split(/\r?\n/u, 1)[0] ?? "";
+			lines.push(
+				`- \`${tool.mcpName}\` (Pi tool \`${tool.piName}\`)${summary ? `: ${summary}` : ""}`,
+			);
+			lines.push(`  Arguments schema: \`${JSON.stringify(tool.inputSchema)}\``);
+		}
+		return lines.join("\n");
+	}
+
 	async start(): Promise<AcpMcpServer | undefined> {
 		if (this.empty) return undefined;
 		if (this.server && this.url) return this.descriptor();

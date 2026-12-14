@@ -113,6 +113,7 @@ interface Binding {
 	session: AcpNewSessionResponse;
 	mode: PermissionMode;
 	modeId: string;
+	piToolsOnly: boolean;
 	pendingMode?: { mode: PermissionMode; modeId: string } | undefined;
 	instructionsFingerprint: string | undefined;
 	needsReconstruction: boolean;
@@ -162,12 +163,14 @@ export interface AntigravityRuntimeOptions {
 	maxBindings?: number;
 	idleMs?: number;
 	toolActivityMode?: ToolActivityMode;
+	piToolsOnly?: boolean;
 }
 
 export interface RuntimeSnapshot {
 	bindings: number;
 	permissionMode: PermissionMode;
 	toolActivityMode: ToolActivityMode;
+	piToolsOnly: boolean;
 	metrics: ReturnType<RuntimeMetrics["snapshot"]>;
 	processes: Array<{
 		key: string;
@@ -219,6 +222,7 @@ export class AntigravityRuntime {
 	private readonly metrics = new RuntimeMetrics();
 	private permissionMode: PermissionMode;
 	private toolActivityMode: ToolActivityMode;
+	private piToolsOnly: boolean;
 	private quotaCache: { credentialId: string; snapshot: AntigravityQuotaSnapshot } | undefined;
 	private quotaInFlight:
 		| { epoch: number; credentialId: string; snapshot: Promise<AntigravityQuotaSnapshot> }
@@ -235,6 +239,7 @@ export class AntigravityRuntime {
 		this.ensureAgent = connectionFactory === undefined;
 		this.permissionMode = permissionMode;
 		this.toolActivityMode = options?.toolActivityMode ?? "compact";
+		this.piToolsOnly = options?.piToolsOnly ?? true;
 		this.sessionStore = sessionStore ?? (this.ensureAgent ? new AcpSessionStore() : undefined);
 		this.maxBindings = positiveInt(
 			options?.maxBindings ?? process.env.PI_ANTIGRAVITY_MAX_BINDINGS,
@@ -595,6 +600,22 @@ export class AntigravityRuntime {
 		this.toolActivityMode = mode;
 	}
 
+	setPiToolsOnly(enabled: boolean): Promise<void> {
+		const change = this.modeChanges.then(async () => {
+			this.assertActive();
+			this.piToolsOnly = enabled;
+			// Changing `--agent` requires respawning the ACP process; drop mismatched warm sessions.
+			await Promise.all(
+				[...this.resolvedBindings].map(async (binding) => {
+					if (binding.piToolsOnly === enabled) return;
+					await this.invalidateBinding(binding);
+				}),
+			);
+		});
+		this.modeChanges = change.catch(() => undefined);
+		return change;
+	}
+
 	getPermission(requestId: string): PermissionView | undefined {
 		for (const binding of this.resolvedBindings) {
 			if (binding.permission?.id === requestId) return permissionView(binding.permission);
@@ -635,6 +656,7 @@ export class AntigravityRuntime {
 			bindings: processes.length,
 			permissionMode: this.permissionMode,
 			toolActivityMode: this.toolActivityMode,
+			piToolsOnly: this.piToolsOnly,
 			metrics: this.metrics.snapshot(),
 			processes,
 		};
@@ -729,6 +751,7 @@ export class AntigravityRuntime {
 			if (
 				binding.mode !== this.permissionMode ||
 				this.confirmedMode(binding) !== this.permissionMode ||
+				binding.piToolsOnly !== this.piToolsOnly ||
 				binding.toolFingerprint !== piToolFingerprint(tools)
 			) {
 				await this.invalidateBinding(binding);
@@ -861,6 +884,7 @@ export class AntigravityRuntime {
 					binding.needsReconstruction ||
 					binding.mode !== this.permissionMode ||
 					this.confirmedMode(binding) !== this.permissionMode ||
+					binding.piToolsOnly !== this.piToolsOnly ||
 					binding.toolFingerprint !== piToolFingerprint(tools) ||
 					context.messages.length < binding.messageCount ||
 					messagesFingerprint(context.messages.slice(0, binding.messageCount)) !==
@@ -905,20 +929,25 @@ export class AntigravityRuntime {
 				) {
 					unseenStart += 1;
 				}
+				const extraInstructions =
+					binding.piToolsOnly && binding.bridge && !binding.bridge.empty
+						? binding.bridge.formatToolSchemas()
+						: undefined;
 				const parts = adaptPromptToCapabilities(
-					buildPromptParts(context, fresh, unseenStart),
+					buildPromptParts(context, fresh, unseenStart, extraInstructions),
 					binding.initialize,
 				);
 				await this.modeChanges;
 				this.assertSessionEpoch(key, epoch, sessionEpoch);
 				if (
 					binding.mode !== this.permissionMode ||
-					this.confirmedMode(binding) !== this.permissionMode
+					this.confirmedMode(binding) !== this.permissionMode ||
+					binding.piToolsOnly !== this.piToolsOnly
 				) {
 					await this.invalidateBinding(binding);
 					throw new AntigravityAcpError(
 						"protocol",
-						"Permission mode changed before prompting; retry the turn",
+						"Session configuration changed before prompting; retry the turn",
 					);
 				}
 				if (isConnectionDead(binding.connection)) {
@@ -1144,10 +1173,12 @@ export class AntigravityRuntime {
 		let bridge: PiMcpBridge | undefined;
 		const epoch = this.bindingEpoch;
 		const sessionEpoch = this.sessionEpoch(key);
+		const piToolsOnly = this.piToolsOnly;
 		const startedAt = Date.now();
 		const connection = this.createConnection(
 			{
 				cwd,
+				piToolsOnly,
 				handlers: {
 					onUpdate: (notification) => this.consumeUpdate(binding, notification),
 					onPermission: (request) => this.requestPermission(binding, request),
@@ -1178,7 +1209,11 @@ export class AntigravityRuntime {
 			const saved = piSessionId ? this.sessionStore?.get(piSessionId) : undefined;
 			let session: AcpNewSessionResponse | undefined;
 			let restored = false;
-			if (saved?.cwd === cwd && saved.credentialId === credentialId) {
+			if (
+				saved?.cwd === cwd &&
+				saved.credentialId === credentialId &&
+				(saved.piToolsOnly ?? false) === piToolsOnly
+			) {
 				if (initialize.agentCapabilities?.sessionCapabilities?.resume) {
 					try {
 						const resumed = await connection.resumeSession(
@@ -1244,6 +1279,11 @@ export class AntigravityRuntime {
 					"protocol",
 					"Permission mode changed during session setup; retry the turn",
 				);
+			if (piToolsOnly !== this.piToolsOnly)
+				throw new AntigravityAcpError(
+					"protocol",
+					"Tools mode changed during session setup; retry the turn",
+				);
 			const createdBinding: Binding = {
 				key,
 				credentialId,
@@ -1253,6 +1293,7 @@ export class AntigravityRuntime {
 				session,
 				mode,
 				modeId,
+				piToolsOnly,
 				instructionsFingerprint: undefined,
 				needsReconstruction: false,
 				modelId: acpModelId,
@@ -1326,6 +1367,7 @@ export class AntigravityRuntime {
 			cwd: binding.cwd,
 			messageCount: binding.messageCount,
 			historyFingerprint: binding.historyFingerprint,
+			piToolsOnly: binding.piToolsOnly,
 			...(binding.expectedAssistantFingerprint
 				? { expectedAssistantFingerprint: binding.expectedAssistantFingerprint }
 				: {}),
