@@ -53,6 +53,9 @@ interface ProcessSettlement {
 	launchError?: string;
 }
 
+/** Extension UI methods that block the child until a client answers. */
+const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
+
 interface AssistantEvent {
 	type?: string;
 	method?: string;
@@ -134,7 +137,9 @@ export function buildPiArgs(request: ChildRequest): string[] {
 		"--mode",
 		"rpc",
 		"--no-session",
-		"--no-extensions",
+		// The user's extensions load so their providers and hooks work in the child;
+		// `--tools` below still decides what the child may call. MCP is not a work tool.
+		"--no-mcp",
 		"--no-skills",
 		"--no-prompt-templates",
 		"--model",
@@ -143,7 +148,9 @@ export function buildPiArgs(request: ChildRequest): string[] {
 		request.thinkingLevel,
 		request.projectTrusted ? "--approve" : "--no-approve",
 	];
-	// The timing observer registers no tools; codemode is the only optional tool extension.
+	// The exact `--tools` allowlist keeps every extension tool, `subagent_*` included,
+	// away from the model. Codemode is passed explicitly so a user who disabled the
+	// built-in still gets it here; Pi deduplicates it when it is already loaded.
 	const tools = [...new Set(request.tools)];
 	if (request.codemode !== false) {
 		args.push("-e", "builtin:codemode");
@@ -214,6 +221,7 @@ async function executeProcess(
 		signal?: AbortSignal,
 	) => Promise<void> = () => Promise.reject(new Error("Subagent RPC process is unavailable."));
 	let onAgentSettled: () => void = () => undefined;
+	let cancelDialog: (id: string) => void = () => undefined;
 	let onBudgetExhausted: () => void = () => undefined;
 
 	const takePendingCommand = (id: string): PendingRpcCommand | undefined => {
@@ -278,6 +286,16 @@ async function executeProcess(
 			if (event.type === "extension_ui_request" && event.method === "setStatus") {
 				const speed = readSpeedStatus(event.statusKey, event.statusText);
 				if (speed) reportActivity(speed);
+				return;
+			}
+			// No user watches a child, so an extension dialog is cancelled at once
+			// instead of blocking the child until the dialog's own timeout, if any.
+			if (
+				event.type === "extension_ui_request" &&
+				typeof event.id === "string" &&
+				DIALOG_METHODS.has(event.method ?? "")
+			) {
+				cancelDialog(event.id);
 				return;
 			}
 			if (event.type === "auto_retry_start") {
@@ -565,6 +583,20 @@ async function executeProcess(
 		}
 
 		process.stdin?.on("error", failRpcInput);
+		cancelDialog = (id) => {
+			const stdin = process.stdin;
+			if (settled || !stdin || stdin.destroyed || !stdin.writable) return;
+			try {
+				stdin.write(
+					`${JSON.stringify({ type: "extension_ui_response", id, cancelled: true })}\n`,
+					(error) => {
+						if (error) failRpcInput(error);
+					},
+				);
+			} catch (error) {
+				failRpcInput(error instanceof Error ? error : new Error(String(error)));
+			}
+		};
 		sendCommand = (command, onAccepted, signal) => {
 			if (settled || terminating || process.exitCode !== null) {
 				return Promise.reject(new Error("Subagent RPC process is no longer active."));

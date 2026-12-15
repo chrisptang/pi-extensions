@@ -159,7 +159,7 @@ Edit `~/.pi/agent/subagents.json` to disable codemode for all children without c
 
 Settings are read again on session start, including `/new` and `/reload`. No file is created on read. Invalid values are ignored with a warning and diagnostics in `/agents`; valid fields such as `mainAgent` remain independent. Only user settings are supported, using Pi's agent directory when relocated. Keep other existing fields when editing this file.
 
-Enabled codemode uses Pi's native `codemode.mode` setting: `on` keeps direct tools available alongside scripts, and `only` routes work tools through scripts. It does not load MCP or unrelated extensions. The established `subagents.json` filename and manual-edit workflow are retained for compatibility.
+Enabled codemode uses Pi's native `codemode.mode` setting: `on` keeps direct tools available alongside scripts, and `only` routes work tools through scripts. Children never connect MCP servers. The established `subagents.json` filename and manual-edit workflow are retained for compatibility.
 
 ## ⚙️ Job configuration
 
@@ -202,7 +202,7 @@ The optional `thinkingLevel` accepts `off`, `minimal`, `low`, `medium`, `high`, 
 Omitting `thinkingLevel` captures the main agent's effective level when `subagent_spawn` executes.
 The child inherits the main agent's effective provider and model when `subagent_spawn` executes, unless an agent definition names a model.
 
-Spawn rejects providers registered by a parent extension because child processes disable unrelated extensions.
+Children load the same configured extensions as the main session, so a provider registered by an extension, such as `antigravity-acp`, works in a child. An extension loaded only through the parent's own `-e` flag is absent there, and a job using its provider fails when the child starts.
 Spawn also rejects process-local runtime API keys, including a parent-only `--api-key` value.
 Use stored or environment credentials that child processes can read.
 
@@ -581,15 +581,17 @@ The default list contains no shell or file-mutation tool.
 It is not a filesystem sandbox because its read tools can inspect files available to the user account.
 Selecting `bash`, `powershell`, `edit`, or `write` permits workspace mutation with the Pi process environment and user permissions.
 
-Every child disables session persistence, unrelated extensions, skills, and prompt templates.
-Provider selection therefore supports Pi's child-visible built-in and configured providers, not providers registered only by a parent extension.
+Every child disables session persistence, MCP, skills, and prompt templates, and loads the extensions your Pi settings enable.
+Those extensions run with full privileges in every child: their hooks can change the child's prompt, and an extension that calls a model in the background, such as a title or suggestion generator, does so once per child.
+An extension dialog in a child is cancelled immediately because no user can answer it.
 Credentials must be available independently to the child through Pi's stored credentials or its inherited environment.
 
 ### A child holds no subagent tool at all
 
 Only the main session can create jobs, and a child cannot reach the parent. Both follow from the same fact, enforced structurally rather than by instruction.
 
-Children are launched with `--no-extensions`. Each child explicitly loads a package-owned timing observer that registers no tools. When codemode is enabled, it also loads `-e builtin:codemode`. The extension defining `subagent_spawn`, `skill_run`, `subagent_cancel`, `subagent_inspect`, `subagent_wait`, and `subagent_tail` is never loaded in a child process.
+Children are launched with an exact `--tools` allowlist, which declares only the listed tools to the model; every extension tool outside it stays unavailable. Each child also loads a package-owned timing observer that registers no tools, and `-e builtin:codemode` when codemode is enabled. This extension sees the child's depth on load and registers nothing there, so `subagent_spawn`, `skill_run`, `subagent_cancel`, `subagent_inspect`, `subagent_wait`, and `subagent_tail` do not exist in a child process.
+An extension that adds tools to the active set by itself bypasses the allowlist; review extensions with that behavior before enabling them.
 
 The `tools` list is an allowlist of the eight core work tools — `read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, and `ls`.
 No `subagent_*` name is among them, so none can be requested for a child, and an agent definition that names one has it dropped with a diagnostic rather than honoured.

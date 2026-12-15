@@ -471,11 +471,6 @@ function resolveChildModel(ctx: ExtensionContext): string {
 	if (!model)
 		throw new Error("Subagent model is unavailable because no main-agent model is selected.");
 	const provider = sanitizeTerminalText(model.provider).slice(0, 128);
-	if (isExtensionProvider(ctx, model.provider)) {
-		throw new Error(
-			`Subagent model provider ${provider} is unavailable because children disable parent extensions.`,
-		);
-	}
 	if (usesRuntimeCredentials(ctx, model.provider)) {
 		throw new Error(
 			`Subagent model provider ${provider} uses a process-local runtime API key. Configure stored or environment credentials that child processes can read.`,
@@ -485,16 +480,12 @@ function resolveChildModel(ctx: ExtensionContext): string {
 }
 
 /**
- * Whether a provider is usable from a child process. Children run with
- * `--no-extensions` and their own credential lookup, so the same two rules that
- * guard the inherited model also decide whether an agent's model can be honoured.
+ * Whether a provider is usable from a child process. Children load the user's
+ * extensions, so extension providers are available there too, but they do their
+ * own credential lookup and cannot see a key that exists only in this process.
  */
 function isChildUsableProvider(ctx: ExtensionContext, provider: string): boolean {
-	return !isExtensionProvider(ctx, provider) && !usesRuntimeCredentials(ctx, provider);
-}
-
-function isExtensionProvider(ctx: ExtensionContext, provider: string): boolean {
-	return ctx.modelRegistry.getRegisteredProviderIds().includes(provider);
+	return !usesRuntimeCredentials(ctx, provider);
 }
 
 function usesRuntimeCredentials(ctx: ExtensionContext, provider: string): boolean {
@@ -715,8 +706,13 @@ function requiredIdentifier(value: unknown, field: string): string {
 	return identifier;
 }
 
+/** Whether this process is itself a subagent child, from the depth its parent set. */
+export function isNestedSubagent(): boolean {
+	return (Number.parseInt(process.env.PI_SUBAGENT_DEPTH ?? "0", 10) || 0) > 0;
+}
+
 function assertNotNested(): void {
-	if ((Number.parseInt(process.env.PI_SUBAGENT_DEPTH ?? "0", 10) || 0) > 0) {
+	if (isNestedSubagent()) {
 		throw new Error("Nested subagents are not supported by pi-subagents.");
 	}
 }

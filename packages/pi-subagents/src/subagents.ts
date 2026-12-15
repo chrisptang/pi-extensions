@@ -10,7 +10,11 @@ import type { SubagentRuntime } from "./runtime.js";
 import { registerSimplifyCommand } from "./simplify-command.js";
 import { registerSkillFork } from "./skill-fork.js";
 import { registerSkillsCommand } from "./skills-command.js";
-import { registerSubagentTools, type SubagentToolsDependencies } from "./tools.js";
+import {
+	isNestedSubagent,
+	registerSubagentTools,
+	type SubagentToolsDependencies,
+} from "./tools.js";
 import { createSubagentWidgetController } from "./widget.js";
 
 export interface SubagentsDependencies extends SubagentToolsDependencies {
@@ -25,6 +29,9 @@ export default function subagents(
 	pi: ExtensionAPI,
 	dependencies: SubagentsDependencies = {},
 ): void {
+	// A child loads the user's extensions, this one included. Registering nothing
+	// there keeps the child from spawning grandchildren or adopting the main persona.
+	if (isNestedSubagent()) return;
 	// Seed before the first scan so a fresh install already advertises the built-ins.
 	const seeded = (dependencies.seedAgents ?? seedBuiltinAgents)();
 	const agents = dependencies.agents ?? new AgentRegistry();

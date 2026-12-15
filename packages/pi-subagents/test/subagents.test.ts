@@ -495,40 +495,71 @@ test("rejects invalid spawn arguments and nesting before child launch", async ()
 	assert.equal(launches, 0);
 });
 
-test("rejects parent-only model providers and credentials before child launch", async () => {
-	for (const [modelRegistry, expected] of [
-		[
-			{
+test("rejects parent-only credentials before child launch", async () => {
+	let launches = 0;
+	const { mock, context } = await setup(
+		{
+			runChild: async () => {
+				launches++;
+				return completed("unexpected");
+			},
+		},
+		{},
+		{
+			modelRegistry: {
 				getProviderAuthStatus: () => ({ configured: true, source: "runtime" as const }),
 				getRegisteredProviderIds: () => [],
 			},
-			/process-local runtime API key/i,
-		],
-		[
-			{
-				getProviderAuthStatus: () => ({ configured: true, source: "stored" as const }),
-				getRegisteredProviderIds: () => ["test-provider"],
-			},
-			/children disable parent extensions/i,
-		],
-	] as const) {
-		let launches = 0;
-		const { mock, context } = await setup(
-			{
-				runChild: async () => {
-					launches++;
-					return completed("unexpected");
-				},
-			},
-			{},
-			{ modelRegistry },
-		);
-		await assert.rejects(() => spawnJob(mock, context, "must not launch"), expected);
-		assert.equal(launches, 0);
-	}
+		},
+	);
+	await assert.rejects(
+		() => spawnJob(mock, context, "must not launch"),
+		/process-local runtime API key/i,
+	);
+	assert.equal(launches, 0);
 });
 
-test("named agents and skills use their own model when the parent provider cannot be inherited", async () => {
+test("children inherit a provider registered by an extension", async () => {
+	const requests: ChildRequest[] = [];
+	const { mock, context } = await setup(
+		{
+			runChild: async (request) => {
+				requests.push(request);
+				return completed("done");
+			},
+		},
+		{},
+		{
+			modelRegistry: {
+				getProviderAuthStatus: () => ({ configured: true, source: "stored" as const }),
+				getRegisteredProviderIds: () => ["test-provider"],
+				find: () => ({ contextWindow: 200_000 }),
+			},
+		},
+	);
+	const spawned = await spawnJob(mock, context, "Map the package");
+	await waitFor(mock, context, String(spawned.details.jobId));
+	assert.equal(requests[0]?.model, "test-provider/test-model");
+});
+
+test("registers nothing when loaded inside a subagent child", () => {
+	process.env.PI_SUBAGENT_DEPTH = "1";
+	const mock = createMockPi();
+	let seeded = false;
+	subagents(mock.pi, {
+		seedAgents: () => {
+			seeded = true;
+			return undefined;
+		},
+	});
+	assert.equal(seeded, false);
+	assert.equal(mock.tools.length, 0);
+	assert.equal(mock.commands.size, 0);
+	assert.equal(mock.events.size, 0);
+	assert.equal(mock.flags.size, 0);
+});
+
+test("named agents and skills use their own model instead of the parent's", async () => {
 	const model = "child-provider/child-model";
 	const requests: ChildRequest[] = [];
 	const { mock, context } = await setup(

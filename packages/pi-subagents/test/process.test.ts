@@ -48,10 +48,12 @@ test("buildPiArgs isolates the RPC child and grants only its selected work tools
 		"--mode",
 		"rpc",
 		"--no-session",
-		"--no-extensions",
+		"--no-mcp",
 		"--no-skills",
 		"--no-prompt-templates",
 	]);
+	// The user's extensions load so their providers work in the child.
+	assert.equal(args.includes("--no-extensions"), false);
 	assert.equal(args[args.indexOf("-e") + 1], "builtin:codemode");
 	assert.equal(args[args.indexOf("--model") + 1], "test-provider/test-model");
 	assert.equal(args[args.indexOf("--thinking") + 1], "medium");
@@ -101,8 +103,8 @@ test("a child is launched without any way to spawn a grandchild", () => {
 	// Nesting is blocked by what the child process holds, not only by the depth
 	// guard in the spawn tool, which a child with `bash` could unset.
 	const args = buildPiArgs(childRequest());
-	// Only core codemode and the tool-free timing observer are loaded.
-	assert.ok(args.includes("--no-extensions"));
+	// Beyond the user's extensions, only core codemode and the tool-free timing
+	// observer are added; the exact tool allowlist below keeps extension tools out.
 	assert.deepEqual(
 		args.filter((_, index) => args[index - 1] === "-e"),
 		["builtin:codemode", path.resolve("packages/pi-subagents/src/child-speed.ts")],
@@ -1093,6 +1095,28 @@ async function handle(command) {
 		{ type: "speed", metric: "ttftSeconds", value: 0.25 },
 		{ type: "speed", metric: "tokensPerSecond", value: 0 },
 	]);
+});
+
+test("child RPC cancels extension dialogs so they cannot block the child", async () => {
+	installFakePi(`
+const methods = ["select", "confirm", "input", "editor"];
+const cancelled = new Set();
+async function handle(command) {
+  if (command.type === "extension_ui_response") {
+    if (command.cancelled === true) cancelled.add(command.id);
+    if (cancelled.size === methods.length) {
+      event(message("done"));
+      event({ type: "agent_settled" });
+    }
+    return;
+  }
+  if (command.type !== "prompt") return;
+  respond(command);
+  event({ type: "extension_ui_request", id: "notify", method: "notify", message: "hi" });
+  for (const method of methods) event({ type: "extension_ui_request", id: method, method });
+}`);
+	const result = await runChild(childRequest());
+	assert.equal(result.state, "completed");
 });
 
 function childRequest(overrides: Partial<ChildRequest> = {}): ChildRequest {

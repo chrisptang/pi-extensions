@@ -5,8 +5,8 @@ import { piAgentDirectory } from "./agent-definitions.js";
 /**
  * Model resolution for agent definitions.
  *
- * Children spawn with `--no-extensions`, so the pi-model-alias extension is not
- * loaded inside them and cannot expand an alias there. The parent therefore
+ * A child has an alias expander only when pi-model-alias happens to be installed,
+ * and a fallback decision needs the parent's registry. The parent therefore
  * resolves an agent's `model` down to a concrete `provider/modelId` before spawn.
  * The alias file is read directly rather than importing pi-model-alias, which
  * keeps the two extensions independently installable.
