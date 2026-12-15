@@ -239,8 +239,11 @@ describe("ghost editor rendering and input interception", () => {
 		editor.isShowingAutocomplete = originalIsShowing;
 
 		editor.setText("draft");
-		expect(controller.getSuggestion()).toBeUndefined();
+		expect(controller.getSuggestion()).toBe("Run npm test");
 		expect(editor.render(40)[1]).not.toContain("\x1b[38;5;250m");
+
+		editor.setText("");
+		expect(editor.render(40)[1]).toContain("\x1b[38;5;250m");
 	});
 
 	it("accepts on Tab, Right, and Ctrl+F without auto-submitting, and preserves undo", () => {
@@ -327,7 +330,8 @@ describe("ghost editor rendering and input interception", () => {
 		editor.handleInput("x");
 		expect(passthroughShortcut).toHaveBeenCalledTimes(1);
 		expect(editor.getText()).toBe("x");
-		expect(controller.getSuggestion()).toBeUndefined();
+		expect(controller.getSuggestion()).toBe("Run build");
+		expect(editor.render(40)[1]).not.toContain("Run build");
 	});
 
 	it("does not accept ghost text during cross-chunk bracketed paste or jump mode", () => {
@@ -350,7 +354,7 @@ describe("ghost editor rendering and input interception", () => {
 		expect(editor.getText()).toContain("hello");
 		expect(editor.getText()).toContain("world");
 		expect(editor.getText()).not.toContain("Should not accept");
-		expect(controller.getSuggestion()).toBeUndefined();
+		expect(controller.getSuggestion()).toBe("Should not accept");
 
 		editor.setText("");
 		controller.setSuggestion("Stay hidden during jump");
@@ -425,5 +429,52 @@ describe("ghost editor rendering and input interception", () => {
 
 		editor.handleInput("\t");
 		expect(editor.getText()).toBe(`${longFirst}\n第二行：顺便检查 git diff`);
+	});
+
+	it("restores the cached ghost suggestion when typed text is deleted back to empty, while Esc dismisses it", () => {
+		const controller = new SuggestionEditorController({
+			getTheme: () => createTheme("244"),
+			onUserEdit: () => {},
+		});
+		const tui = createFakeTui();
+		const kb = makeKeybindings();
+		const editor = createSuggestionEditorFactory(controller, { terminalMode: "legacy" })(
+			tui,
+			plainEditorTheme,
+			kb,
+		) as CustomEditor;
+		editor.focused = true;
+
+		controller.setSuggestion("Run the test suite");
+		expect(editor.render(40)[1]).toContain("\x1b[38;5;244m");
+
+		// Typing hides ghost text without discarding the cache.
+		editor.handleInput("h");
+		editor.handleInput("i");
+		expect(editor.getText()).toBe("hi");
+		expect(editor.render(40)[1]).not.toContain("\x1b[38;5;244m");
+
+		// Deleting back to empty restores the cached ghost text and allows accepting it.
+		editor.handleInput("\x7f");
+		expect(editor.getText()).toBe("h");
+		expect(editor.render(40)[1]).not.toContain("\x1b[38;5;244m");
+
+		editor.handleInput("\x7f");
+		expect(editor.getText()).toBe("");
+		expect(editor.render(40)[1]).toContain("\x1b[38;5;244m");
+
+		editor.handleInput("\t");
+		expect(editor.getText()).toBe("Run the test suite");
+		expect(controller.getSuggestion()).toBeUndefined();
+
+		// Explicit Esc dismisses permanently (typing and deleting afterwards does not bring it back).
+		editor.setText("");
+		controller.setSuggestion("Check git status");
+		editor.handleInput("\x1b");
+		expect(controller.getSuggestion()).toBeUndefined();
+		editor.handleInput("a");
+		editor.handleInput("\x7f");
+		expect(editor.getText()).toBe("");
+		expect(editor.render(40)[1]).not.toContain("\x1b[38;5;244m");
 	});
 });

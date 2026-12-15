@@ -102,7 +102,6 @@ export class SuggestionEditorController {
 
 	notifyUserEdited(): void {
 		const hadSuggestion = this.suggestion !== undefined;
-		this.suggestion = undefined;
 		this.onUserEdit();
 		if (hadSuggestion) this.attached?.tui.requestRender();
 	}
@@ -225,9 +224,12 @@ export function createSuggestionEditorFactory(
 		}
 
 		editor.setText = (text: string) => {
+			const wasNonEmpty = editor.getText().length > 0;
 			originalSetText(text);
 			if (editor.getText().length > 0) {
 				controller.notifyUserEdited();
+			} else if (wasNonEmpty && controller.getSuggestion() !== undefined) {
+				tui.requestRender();
 			}
 		};
 
@@ -312,6 +314,7 @@ export function createSuggestionEditorFactory(
 			);
 
 			if (decision === "accept") {
+				controller.clearSuggestion();
 				controller.notifyUserEdited();
 				originalSetText(suggestion);
 				tui.requestRender();

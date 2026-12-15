@@ -652,7 +652,7 @@ export async function showPromptSuggestionMenu(
 					"Runs silently in the background once the agent settles and the active branch meets minUserMessages (default: 2). Uses the current session model by default unless a specific model is pinned.",
 					"Context is selected newest-first up to maxTurns (default: 10) and maxContextChars (default: 100000), then formatted chronologically for the request. Length is steered via the system prompt (default target: 200 chars) without truncating model output.",
 					"Accept ghost text in an empty editor with Tab (tui.input.tab) or cursorRight (default: → or Ctrl+F). Full text is inserted without submitting so you can edit or undo it.",
-					"Press Esc (app.interrupt) while the editor is empty to dismiss the ghost text and restore empty-line Tab file completion.",
+					"Typing or pasting temporarily hides the ghost text; deleting your draft back to an empty editor restores it. Press Esc (app.interrupt) while the editor is empty to dismiss it for the current turn and restore empty-line Tab file completion.",
 					"Prompt override files follow <cwd>/.pi/system-prompts/prompt-suggestion.md (trusted projects) then <agentDir>/system-prompts/prompt-suggestion.md. Saving an empty editor removes the override file.",
 					"Settings changes persist immediately to the user JSON file; pressing Esc closes the menu without undoing earlier saved changes.",
 				],

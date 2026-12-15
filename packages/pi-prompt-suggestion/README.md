@@ -39,7 +39,7 @@ Pi extensions run with the Pi process's user permissions, so install only truste
 Start an interactive Pi TUI session and send at least two user messages. Once the agent stops and the editor is empty, a muted follow-up prompt appears inline:
 
 - Press `Tab`, `→`, or `Ctrl+F` (or your rebound `tui.input.tab` / `tui.editor.cursorRight` keys) to insert the full suggestion into the editor without sending it.
-- Press `Esc` (`app.interrupt`) while the editor is empty to dismiss the suggestion, or start typing or pasting.
+- Typing or pasting hides the ghost text temporarily; deleting your draft back to an empty editor shows the cached suggestion again. Press `Esc` (`app.interrupt`) while the editor is empty to dismiss it for the current turn.
 - Run `/prompt-suggestion` to update settings, request a one-off suggestion, or customize the Markdown instructions file.
 
 ## 💬 Commands
