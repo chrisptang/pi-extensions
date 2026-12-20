@@ -112,6 +112,8 @@ The command asks the main model to start four parallel `explorer` jobs on the sa
 
 Use the command in an idle TUI or RPC session. Print and JSON modes are not supported. If multiple extensions register the name, use the numbered command shown by Pi.
 
+To override the `/simplify` workflow prompt, place a Markdown file at `<workspace>/.pi/system-prompts/simplify.md` (used when the project is trusted) or `~/.pi/agent/system-prompts/simplify.md` (user fallback, following `PI_CODING_AGENT_DIR`). The file is read on every `/simplify` run and replaces the built-in prompt wholesale while preserving any `[target]` prefix; missing or whitespace-only files fall back to the next scope or the built-in prompt, and files over 64 KiB are ignored with a warning.
+
 For a locally linked package, rebuild it with `npm run build --workspace @chrisptang/pi-subagents`, then use `/reload` in an idle Pi session or start a new session. Reload cancels existing subagent jobs, so let them finish first. No additional package or settings change is needed.
 
 ## 🛠️ Tools
