@@ -6,11 +6,15 @@ import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export const AUTO_TITLE_SETTINGS_FILE = "pi-auto-title.json";
 export const MAX_SETTINGS_FILE_BYTES = 64 * 1024;
+export const MIN_REFRESH_INTERVAL = 2;
+export const MAX_REFRESH_INTERVAL = 20;
+export const DEFAULT_REFRESH_INTERVAL = 5;
 
 export interface AutoTitleSettings {
 	enabled: boolean;
 	model: string;
 	triggerTurn: number;
+	refreshInterval: number;
 	maxTitleLength: number;
 	fallbackToCurrentModel: boolean;
 }
@@ -19,6 +23,7 @@ export const DEFAULT_AUTO_TITLE_SETTINGS: AutoTitleSettings = {
 	enabled: true,
 	model: "haiku",
 	triggerTurn: 2,
+	refreshInterval: DEFAULT_REFRESH_INTERVAL,
 	maxTitleLength: 40,
 	fallbackToCurrentModel: true,
 };
@@ -63,6 +68,14 @@ export function normalizeSettings(
 		doc.triggerTurn >= 1
 	) {
 		result.triggerTurn = doc.triggerTurn;
+	}
+	if (
+		typeof doc.refreshInterval === "number" &&
+		Number.isInteger(doc.refreshInterval) &&
+		doc.refreshInterval >= MIN_REFRESH_INTERVAL &&
+		doc.refreshInterval <= MAX_REFRESH_INTERVAL
+	) {
+		result.refreshInterval = doc.refreshInterval;
 	}
 	if (
 		typeof doc.maxTitleLength === "number" &&

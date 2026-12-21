@@ -11,7 +11,8 @@ Pi defaults to un-named sessions that fall back to raw message previews. `pi-aut
 - **Turn 2 Trigger**: Names the session at the first idle settle once the second user turn has happened, avoiding noisy or premature titles from exploratory first prompts.
 - **Model Alias Integration**: Defaults to resolving the `haiku` alias from `~/.pi/agent/model-alias.json`, with robust multi-tier fallback (catalog search, fast models, or current model).
 - **Silent & Non-intrusive**: Executes asynchronously during idle boundaries (`agent_settled`), updating the UI title bar and session list without success toasts.
-- **Manual Intent Respected**: Background naming never overwrites user-specified names set via `--name`, `/name`, or RPC.
+- **Periodic Recalibration**: Re-generates auto-generated titles every `refreshInterval` user turns (default `5`, so turns 5, 10, 15, ...) at the next idle settle, while keeping manual names untouched.
+- **Manual Intent Respected**: Background naming never overwrites user-specified names set via `--name`, `/name`, `/auto-title set`, or RPC.
 - **Compact & Prompt-Cache Safe**: Uses up to the most recent 20 user/assistant turns, capped at 500 characters per role per turn with explicit role labels and tool outputs omitted; does not inject synthetic messages into the conversation history.
 - **Custom Title Prompt**: Reads your Markdown system prompt from user or trusted project settings, falling back to the built-in task-focused prompt.
 - **On-demand Regeneration**: Force generate or manually set titles anytime via `/auto-title`.
@@ -62,6 +63,7 @@ Configure preferences in `~/.pi/agent/pi-auto-title.json` or project-local `<wor
   "enabled": true,
   "model": "haiku",
   "triggerTurn": 2,
+  "refreshInterval": 5,
   "maxTitleLength": 40,
   "fallbackToCurrentModel": true
 }
@@ -72,6 +74,7 @@ Configure preferences in `~/.pi/agent/pi-auto-title.json` or project-local `<wor
 | `enabled` | `boolean` | `true` | Enable or disable automatic session naming. |
 | `model` | `string` | `"haiku"` | Model alias or `provider/model-id` used for title generation. |
 | `triggerTurn` | `number` | `2` | Minimum user interaction rounds before titling triggers at the next idle settle (1-indexed). |
+| `refreshInterval` | `number` | `5` | Recalibrate an auto-generated title whenever the user turn count is a multiple of this integer (min `2`, max `20`, default `5`). Invalid values fall back to `5` without modifying the file. |
 | `maxTitleLength` | `number` | `40` | Maximum character length for generated titles. |
 | `fallbackToCurrentModel` | `boolean` | `true` | Fallback to active session model if alias resolution fails. |
 
@@ -87,7 +90,7 @@ Match the user's language and return only the title, without quotes or commentar
 
 The first non-empty readable file wins: trusted project `<workspace>/.pi/system-prompts/auto-title.md`, then user `~/.pi/agent/system-prompts/auto-title.md`, then the built-in prompt. The user path follows Pi's agent directory (`PI_CODING_AGENT_DIR`). Missing or whitespace-only files fall through; read failures also fall through and warn in TUI/RPC modes. Reads do not create or modify files.
 
-Files are reread for each automatic or manual generation, so edits apply without restarting. Already named sessions are not renamed automatically; use `/auto-title` to regenerate one. Your file replaces rather than extends the built-in instructions, so include any desired language and output-format rules. Title cleanup and `maxTitleLength` still apply.
+Files are reread for each automatic or manual generation, so edits apply without restarting. Auto-generated titles are recalibrated every `refreshInterval` user turns; manually named sessions are never overwritten automatically. Use `/auto-title` to regenerate any title on demand. Your file replaces rather than extends the built-in instructions, so include any desired language and output-format rules. Title cleanup and `maxTitleLength` still apply.
 
 ## 💬 Commands
 

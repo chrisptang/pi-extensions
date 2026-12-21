@@ -398,6 +398,7 @@ test.each(
 				`  • Current title: ${name ?? "(none)"}`,
 				"  • Configured model: haiku",
 				"  • Trigger turn: 2 (Current user turns: 1)",
+				"  • Refresh interval: 5 turns",
 				"  • Enabled: true",
 				"",
 				"Usage:",
@@ -653,4 +654,346 @@ test.each([
 	);
 	assert.equal(fixture.complete.mock.calls.length, 0);
 	assert.equal(fixture.setName.mock.calls.length, 0);
+});
+
+function userTurnEntries(turn: number): SessionEntry[] {
+	return [
+		{
+			type: "message",
+			id: `u${turn}`,
+			parentId: null,
+			timestamp: "2026-10-01T00:00:00Z",
+			message: { role: "user", content: `User prompt ${turn}` },
+		} as unknown as SessionEntry,
+		{
+			type: "message",
+			id: `a${turn}`,
+			parentId: `u${turn}`,
+			timestamp: "2026-10-01T00:00:01Z",
+			message: { role: "assistant", content: `Assistant reply ${turn}` },
+		} as unknown as SessionEntry,
+	];
+}
+
+function createRefreshFixture(
+	options: {
+		settings?: Record<string, unknown>;
+		initialName?: string;
+		initialEntries?: SessionEntry[];
+		emitOnSetName?: "sync" | "async" | "none";
+		complete?: ModelCompleter["complete"];
+	} = {},
+) {
+	const mock = createMockPi();
+	const entries: SessionEntry[] = [...(options.initialEntries ?? [])];
+	const generatedTitles: string[] = [];
+	const emitMode = options.emitOnSetName ?? "sync";
+
+	const rawSetSessionName = mock.rawPi.setSessionName.bind(mock.rawPi);
+	mock.rawPi.setSessionName = (name: string) => {
+		rawSetSessionName(name);
+		entries.push({
+			type: "session_info",
+			id: `info-${entries.length}`,
+			parentId: null,
+			timestamp: "2026-10-01T00:00:00Z",
+			name,
+		} as unknown as SessionEntry);
+		if (emitMode === "sync") {
+			void emit(
+				mock,
+				"session_info_changed",
+				{ type: "session_info_changed", name: mock.rawPi.getSessionName() },
+				mockContext.ctx,
+			);
+		} else if (emitMode === "async") {
+			const emittedName = mock.rawPi.getSessionName();
+			queueMicrotask(() => {
+				void emit(
+					mock,
+					"session_info_changed",
+					{ type: "session_info_changed", name: emittedName },
+					mockContext.ctx,
+				);
+			});
+		}
+	};
+
+	const rawAppendEntry = mock.rawPi.appendEntry.bind(mock.rawPi);
+	mock.rawPi.appendEntry = (customType: string, data: unknown) => {
+		rawAppendEntry(customType, data);
+		entries.push({
+			type: "custom",
+			id: `custom-${entries.length}`,
+			parentId: null,
+			timestamp: "2026-10-01T00:00:00Z",
+			customType,
+			data,
+		} as unknown as SessionEntry);
+	};
+
+	if (options.initialName) {
+		rawSetSessionName(options.initialName);
+	}
+
+	autoTitle(mock.pi);
+
+	let callCount = 0;
+	const model = { provider: "anthropic", id: "haiku" } as unknown as Model<Api>;
+	const complete = vi.fn<ModelCompleter["complete"]>(
+		options.complete ??
+			(async () => {
+				callCount += 1;
+				const title = `Title ${callCount}`;
+				generatedTitles.push(title);
+				return { role: "assistant", content: [{ type: "text", text: title }] };
+			}),
+	);
+
+	const mockContext = createMockContext({
+		model,
+		isProjectTrusted: () => true,
+		sessionManager: {
+			getSessionId: () => "sess-refresh",
+			getSessionName: () => mock.rawPi.getSessionName(),
+			getBranch: () => entries,
+			getEntries: () => entries,
+		} as unknown as ExtensionCommandContext["sessionManager"],
+		modelRegistry: {
+			find: () => model,
+			hasConfiguredAuth: () => true,
+			getAvailable: () => [model],
+			complete,
+		} as unknown as ExtensionCommandContext["modelRegistry"],
+	});
+
+	if (options.settings) {
+		mkdirSync(join((mockContext.ctx as ExtensionCommandContext).cwd, ".pi"), {
+			recursive: true,
+		});
+		writeFileSync(
+			projectSettingsFilePath((mockContext.ctx as ExtensionCommandContext).cwd),
+			JSON.stringify(options.settings),
+		);
+	}
+
+	return {
+		mock,
+		ctx: mockContext.ctx as unknown as ExtensionCommandContext,
+		entries,
+		complete,
+		generatedTitles,
+		emit: (eventName: string, data: unknown = { type: eventName }) =>
+			emit(mock, eventName, data, mockContext.ctx),
+		runCommand: (args: string) => {
+			const command = mock.commands.get("auto-title");
+			assert.ok(command);
+			return Promise.resolve(command.handler(args, mockContext.ctx));
+		},
+		addTurn: (turn: number) => entries.push(...userTurnEntries(turn)),
+	};
+}
+
+test("auto-title recalibrates at default multiples of 5 without duplicating injected settles", async () => {
+	const fixture = createRefreshFixture({ emitOnSetName: "async" });
+	await fixture.emit("session_start", { type: "session_start", reason: "new" });
+
+	const expectedCallsAtTurn = new Map<number, number>([
+		[1, 0],
+		[2, 1],
+		[3, 1],
+		[4, 1],
+		[5, 2],
+		[6, 2],
+		[7, 2],
+		[8, 2],
+		[9, 2],
+		[10, 3],
+		[11, 3],
+		[14, 3],
+		[15, 4],
+	]);
+
+	for (let turn = 1; turn <= 15; turn += 1) {
+		fixture.addTurn(turn);
+		await fixture.emit("agent_settled");
+		// Drain async microtask session_info_changed delivery
+		await Promise.resolve();
+		assert.equal(
+			fixture.complete.mock.calls.length,
+			expectedCallsAtTurn.get(turn) ?? fixture.complete.mock.calls.length,
+			`unexpected call count after turn ${turn}`,
+		);
+		// Extra injected settle on the same turn must never re-trigger
+		await fixture.emit("agent_settled");
+		await Promise.resolve();
+	}
+
+	assert.equal(fixture.complete.mock.calls.length, 4);
+	assert.equal(fixture.mock.rawPi.getSessionName(), "Title 4");
+});
+
+test("auto-title handles triggerTurn equal to refreshInterval boundary (2)", async () => {
+	const fixture = createRefreshFixture({
+		settings: { triggerTurn: 2, refreshInterval: 2 },
+	});
+	await fixture.emit("session_start", { type: "session_start", reason: "new" });
+
+	fixture.addTurn(1);
+	await fixture.emit("agent_settled");
+	assert.equal(fixture.complete.mock.calls.length, 0);
+
+	fixture.addTurn(2);
+	await fixture.emit("agent_settled");
+	await fixture.emit("agent_settled");
+	assert.equal(fixture.complete.mock.calls.length, 1);
+	assert.equal(fixture.mock.rawPi.getSessionName(), "Title 1");
+
+	fixture.addTurn(3);
+	await fixture.emit("agent_settled");
+	assert.equal(fixture.complete.mock.calls.length, 1);
+
+	fixture.addTurn(4);
+	await fixture.emit("agent_settled");
+	assert.equal(fixture.complete.mock.calls.length, 2);
+	assert.equal(fixture.mock.rawPi.getSessionName(), "Title 2");
+});
+
+test("auto-title does not overwrite manual names at refreshInterval turns", async () => {
+	// 1. Pre-existing manual name on session_start
+	const preExisting = createRefreshFixture({
+		initialName: "Manual Initial Name",
+		initialEntries: [
+			{
+				type: "session_info",
+				id: "info-manual",
+				parentId: null,
+				timestamp: "2026-10-01T00:00:00Z",
+				name: "Manual Initial Name",
+			} as unknown as SessionEntry,
+		],
+	});
+	await preExisting.emit("session_start", { type: "session_start", reason: "resume" });
+	for (let turn = 1; turn <= 5; turn += 1) {
+		preExisting.addTurn(turn);
+		await preExisting.emit("agent_settled");
+	}
+	assert.equal(preExisting.complete.mock.calls.length, 0);
+	assert.equal(preExisting.mock.rawPi.getSessionName(), "Manual Initial Name");
+
+	// 2. Manual rename via /auto-title set after auto-title ran at turn 2
+	const setMidSession = createRefreshFixture();
+	await setMidSession.emit("session_start", { type: "session_start", reason: "new" });
+	setMidSession.addTurn(1);
+	setMidSession.addTurn(2);
+	await setMidSession.emit("agent_settled");
+	assert.equal(setMidSession.mock.rawPi.getSessionName(), "Title 1");
+
+	await setMidSession.runCommand("set Keep My Name");
+	setMidSession.addTurn(3);
+	setMidSession.addTurn(4);
+	setMidSession.addTurn(5);
+	await setMidSession.emit("agent_settled");
+	assert.equal(setMidSession.complete.mock.calls.length, 1);
+	assert.equal(setMidSession.mock.rawPi.getSessionName(), "Keep My Name");
+
+	// 3. External /name rename arriving while refresh generation is in flight
+	const pending = pendingCompletion();
+	let calls = 0;
+	const midFlight = createRefreshFixture({
+		complete: (...args) => {
+			calls += 1;
+			if (calls === 1) {
+				return Promise.resolve({
+					role: "assistant",
+					content: [{ type: "text", text: "Auto Title 1" }],
+				});
+			}
+			return pending.complete(...args);
+		},
+	});
+	await midFlight.emit("session_start", { type: "session_start", reason: "new" });
+	midFlight.addTurn(1);
+	midFlight.addTurn(2);
+	await midFlight.emit("agent_settled");
+	assert.equal(midFlight.mock.rawPi.getSessionName(), "Auto Title 1");
+
+	midFlight.addTurn(3);
+	midFlight.addTurn(4);
+	midFlight.addTurn(5);
+	const refreshing = midFlight.emit("agent_settled");
+	await pending.started;
+	await midFlight.emit("session_info_changed", {
+		type: "session_info_changed",
+		name: "User Renamed In Flight",
+	});
+	midFlight.mock.rawPi.setSessionName("User Renamed In Flight");
+	pending.resolve();
+	await refreshing;
+	assert.equal(midFlight.mock.rawPi.getSessionName(), "User Renamed In Flight");
+});
+
+test("auto-title resumes periodic recalibration from custom entry and stops after manual rename", async () => {
+	const initialEntries: SessionEntry[] = [
+		...userTurnEntries(1),
+		...userTurnEntries(2),
+		...userTurnEntries(3),
+		...userTurnEntries(4),
+		...userTurnEntries(5),
+		{
+			type: "session_info",
+			id: "info-auto",
+			parentId: null,
+			timestamp: "2026-10-01T00:00:00Z",
+			name: "Saved Auto Title",
+		} as unknown as SessionEntry,
+		{
+			type: "custom",
+			id: "custom-auto",
+			parentId: "info-auto",
+			timestamp: "2026-10-01T00:00:00Z",
+			customType: "auto-title:generated",
+			data: { name: "Saved Auto Title", turn: 5 },
+		} as unknown as SessionEntry,
+	];
+
+	const resumed = createRefreshFixture({
+		initialName: "Saved Auto Title",
+		initialEntries,
+	});
+	await resumed.emit("session_start", { type: "session_start", reason: "resume" });
+
+	// Still at turn 5: must not immediately regenerate on resume
+	await resumed.emit("agent_settled");
+	assert.equal(resumed.complete.mock.calls.length, 0);
+
+	// Reach turn 10: must recalibrate because the resumed title was auto-generated
+	for (let turn = 6; turn <= 10; turn += 1) {
+		resumed.addTurn(turn);
+		await resumed.emit("agent_settled");
+	}
+	assert.equal(resumed.complete.mock.calls.length, 1);
+	assert.equal(resumed.mock.rawPi.getSessionName(), "Title 1");
+
+	// Now simulate a manual rename stored after the custom entry, then resume again
+	const manualAfterAuto = createRefreshFixture({
+		initialName: "Manual Override",
+		initialEntries: [
+			...resumed.entries,
+			{
+				type: "session_info",
+				id: "info-manual-after",
+				parentId: null,
+				timestamp: "2026-10-01T00:01:00Z",
+				name: "Manual Override",
+			} as unknown as SessionEntry,
+		],
+	});
+	await manualAfterAuto.emit("session_start", { type: "session_start", reason: "resume" });
+	for (let turn = 11; turn <= 15; turn += 1) {
+		manualAfterAuto.addTurn(turn);
+		await manualAfterAuto.emit("agent_settled");
+	}
+	assert.equal(manualAfterAuto.complete.mock.calls.length, 0);
+	assert.equal(manualAfterAuto.mock.rawPi.getSessionName(), "Manual Override");
 });
