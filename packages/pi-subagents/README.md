@@ -122,7 +122,7 @@ The main Pi session exposes six fixed tools and the `/agents`, `/skills`, and `/
 
 | Tool | Parameters | Purpose |
 | --- | --- | --- |
-| `subagent_spawn` | `task`, `description`, optional `agent`, `tools`, `thinkingLevel`, `maxTurns` | Start one subagent job and return its `jobId`. |
+| `subagent_spawn` | `task`, `description`, optional `agent`, `tools`, `useCurrentModel`, `thinkingLevel`, `maxTurns` | Start one subagent job and return its `jobId`. |
 | `skill_run` | `name`, `description`, optional `args`, `tools`, `thinkingLevel`, `maxTurns` | Run one skill inside a subagent and return its `jobId`. |
 | `subagent_inspect` | none | List privacy-filtered retained-job metadata. |
 | `subagent_cancel` | `jobId` | Idempotently cancel one queued or running job. |
@@ -201,8 +201,10 @@ The optional `maxTurns` is a positive integer and defaults to 100.
 Lower it for a focused lookup that should not wander, and raise it only for a survey that genuinely needs many tool rounds; splitting the task is usually the better fix.
 
 The optional `thinkingLevel` accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`.
-Omitting `thinkingLevel` captures the main agent's effective level when `subagent_spawn` executes.
-The child inherits the main agent's effective provider and model when `subagent_spawn` executes, unless an agent definition names a model.
+Omitting `thinkingLevel` uses the agent definition's level, or the main session's effective level if the definition has none.
+
+By default, `subagent_spawn` uses the agent's configured model when available and otherwise inherits the main session's current provider and model.
+If the user wants the current model, pass `useCurrentModel: true` to skip the agent's model for this job only. The option defaults to `false` and does not change the agent's instructions, tools, or thinking level.
 
 Children load the same configured extensions as the main session, so a provider registered by an extension, such as `antigravity-acp`, works in a child. An extension loaded only through the parent's own `-e` flag is absent there, and a job using its provider fails when the child starts.
 Spawn also rejects process-local runtime API keys, including a parent-only `--api-key` value.
@@ -615,7 +617,7 @@ Parallel writers require disjoint ownership or workspace isolation outside this 
 
 - The extension does not load arbitrary extension tools or parent-registered model providers in child processes.
 - Process-local runtime API keys are not forwarded to children.
-- Agent definitions provide a per-job model, tool set, thinking level, and system prompt; there is no per-job model override outside a definition.
+- `subagent_spawn` can override an agent's model with the current session's model, but it does not accept an arbitrary model ID.
 - The extension provides no messaging in either direction, and no peer-to-peer child messaging, retained conversations, user-directed follow-up work, mailboxes, Agent Teams, chains, fan-in aggregators, workflow DAGs, dynamic scheduling, verification orchestration, nested subagents, or extension-owned semantic memory.
 - The `/subagents` panel inspects and terminates jobs for a human. It is not an aggregator: nothing it shows enters the main agent's context, and fan-in synthesis stays with the main agent.
 - The panel requires TUI mode; in RPC, JSON, and print modes `/subagents` reports that and does nothing.

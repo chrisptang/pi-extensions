@@ -126,6 +126,13 @@ function buildSpawnParameters(agents: AgentRegistry) {
 					},
 				),
 			),
+			useCurrentModel: Type.Optional(
+				Type.Boolean({
+					default: false,
+					description:
+						"如果用户需要则可使用当前模型。设为 true 时，仅本次任务使用主会话当前的提供商和模型，覆盖 Agent 的默认模型。默认为 false。",
+				}),
+			),
 			thinkingLevel: Type.Optional(
 				StringEnum(SUBAGENT_THINKING_LEVELS, {
 					description:
@@ -268,9 +275,10 @@ export function registerSubagentTools(
 				params.tools !== undefined
 					? resolveTools(params.tools)
 					: (agent?.tools ?? [...DEFAULT_SUBAGENT_TOOLS]);
-			const selected = agent
-				? resolveAgentModel(agent.model, modelLookup(ctx))
-				: { model: undefined, limitation: undefined };
+			const selected = resolveAgentModel(
+				params.useCurrentModel ? undefined : agent?.model,
+				modelLookup(ctx),
+			);
 			const thinkingLevel = resolveThinkingLevel(
 				params.thinkingLevel ?? agent?.thinkingLevel ?? ctx.thinkingLevel ?? pi.getThinkingLevel(),
 			);

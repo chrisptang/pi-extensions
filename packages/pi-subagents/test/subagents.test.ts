@@ -19,6 +19,7 @@ interface RegisteredTool {
 	name: string;
 	label: string;
 	description: string;
+	constrainedSampling?: unknown;
 	promptSnippet?: string;
 	promptGuidelines?: string[];
 	parameters: {
@@ -26,6 +27,7 @@ interface RegisteredTool {
 			string,
 			{
 				description?: string;
+				default?: unknown;
 				maxLength?: number;
 				maxItems?: number;
 				enum?: string[];
@@ -79,6 +81,15 @@ test("registers six fixed main-agent tools with stable schemas and explicit limi
 	);
 	assert.equal(tools[0]?.parameters.properties?.task?.maxLength, 50 * 1024);
 	assert.equal(tools[0]?.parameters.properties?.tools?.maxItems, 64);
+	const spawn = tool(mock, "subagent_spawn").parameters;
+	const task = { task: "Explore", description: "test job" };
+	assert.equal(Check(spawn, task), true);
+	assert.equal(Check(spawn, { ...task, useCurrentModel: true }), true);
+	assert.equal(Check(spawn, { ...task, useCurrentModel: false }), true);
+	assert.equal(Check(spawn, { ...task, useCurrentModel: "false" }), false);
+	const option = spawn.properties?.useCurrentModel;
+	assert.equal(option?.default, false);
+	assert.match(option?.description ?? "", /如果用户需要则可使用当前模型/u);
 	assert.deepEqual(
 		(tools[0]?.parameters.properties?.tools as { items?: { enum?: string[] } })?.items?.enum,
 		["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"],
@@ -131,20 +142,29 @@ test("registers six fixed main-agent tools with stable schemas and explicit limi
 	assert.match(handoff, /full text, not excerpts/u);
 	assert.match(handoff, /do not create documents solely for delegation/u);
 	assert.match(handoff, /Global context does not expand ownership/u);
-	const modelVisibleDefinitions = () =>
-		JSON.stringify(
-			tools.map(({ name, description, parameters, promptSnippet, promptGuidelines }) => ({
-				name,
-				description,
-				parameters,
-				promptSnippet,
-				promptGuidelines,
-			})),
-		);
-	const definitions = modelVisibleDefinitions();
+	const definitions = modelVisibleDefinitions(mock);
 	await tool(mock, "subagent_inspect").execute("inspect", {}, undefined, undefined, context.ctx);
-	assert.equal(modelVisibleDefinitions(), definitions);
+	assert.equal(modelVisibleDefinitions(mock), definitions);
 });
+
+function modelVisibleDefinitions(mock: Mock) {
+	const tools = mock.tools as unknown as RegisteredTool[];
+	const systemPrompt = "Base prompt.";
+	const result = mock.events.get("before_agent_start")?.[0]?.({ systemPrompt }) as
+		| { systemPrompt?: string }
+		| undefined;
+	return JSON.stringify({
+		systemPrompt: result?.systemPrompt ?? systemPrompt,
+		tools: tools.map((tool) => ({
+			name: tool.name,
+			description: tool.description,
+			parameters: tool.parameters,
+			constrainedSampling: tool.constrainedSampling,
+			promptSnippet: tool.promptSnippet,
+			promptGuidelines: tool.promptGuidelines,
+		})),
+	});
+}
 
 test("completion renderer follows Pi's tool-output expansion state", async () => {
 	const { mock } = await setup();
@@ -559,12 +579,12 @@ test("registers nothing when loaded inside a subagent child", () => {
 	assert.equal(mock.flags.size, 0);
 });
 
-test("named agents and skills use their own model instead of the parent's", async () => {
+test("useCurrentModel overrides only the named agent's model for one spawn", async () => {
 	const model = "child-provider/child-model";
 	const requests: ChildRequest[] = [];
 	const { mock, context } = await setup(
 		{
-			agents: agentRegistry([agentDefinition({ name: "worker", model })]),
+			agents: agentRegistry([agentDefinition({ name: "worker", model, thinkingLevel: "low" })]),
 			skills: skillRegistry(skillDefinition({ name: "audit", model })),
 			runChild: async (request) => {
 				requests.push(request);
@@ -581,8 +601,12 @@ test("named agents and skills use their own model instead of the parent's", asyn
 			},
 		},
 	);
+	const defaults = modelVisibleDefinitions(mock);
+	const job = { agent: "worker", task: "Explore" };
 	for (const [name, params] of [
-		["subagent_spawn", { agent: "worker", task: "Explore" }],
+		["subagent_spawn", { ...job, useCurrentModel: false }],
+		["subagent_spawn", { ...job, useCurrentModel: true }],
+		["subagent_spawn", job],
 		["skill_run", { name: "audit" }],
 	] as const) {
 		const started = await tool(mock, name).execute(
@@ -593,11 +617,15 @@ test("named agents and skills use their own model instead of the parent's", asyn
 			context.ctx,
 		);
 		await waitFor(mock, context, String(started.details.jobId));
+		assert.equal(modelVisibleDefinitions(mock), defaults);
 	}
 	assert.deepEqual(
 		requests.map((request) => request.model),
-		[model, model],
+		[model, "test-provider/test-model", model, model],
 	);
+	assert.equal(requests[1]?.systemPrompt, "You are worker.");
+	assert.deepEqual(requests[1]?.tools, ["read", "grep"]);
+	assert.equal(requests[1]?.thinkingLevel, "low");
 });
 
 test("falls back to a 200K context window when the registry has none for the child model", async () => {

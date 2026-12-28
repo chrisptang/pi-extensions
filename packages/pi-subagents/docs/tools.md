@@ -18,6 +18,7 @@ Planning, the critical path, integration, deterministic checks, authorization de
 | `description` | `string` | Yes | Short label shown in the active-jobs widget; truncated to 60 characters for display. |
 | `agent` | `string` | No | Agent definition name, case-insensitive; see [agent definitions](../README.md#-agent-definitions). |
 | `tools` | `string[]` | No | Up to 64 names from `read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, and `ls`; defaults to the agent definition's tools, otherwise `read`, `grep`, `find`, and `ls`. |
+| `useCurrentModel` | `boolean` | No | Defaults to `false`. Set to `true` when the user wants this job to use the main session's current provider and model instead of the agent's default. |
 | `thinkingLevel` | `string` | No | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; defaults to the agent definition's level, otherwise the main agent's effective thinking level. |
 | `maxTurns` | `integer` | No | Turn budget, `>= 1`; defaults to `100`. The child is told the budget in its system prompt and reminded of the remaining turns at 90%. At the budget the child is asked to stop using tools and report; three turns later it is stopped as `budget_exhausted`. Independently, a child whose context reaches 70% of its model's window (200K when the registry does not know it) is asked to wrap up the same way. |
 
@@ -33,11 +34,11 @@ Pi handles recognized transient provider failures first. If a premature stream d
 
 A definition's `model: inherit` keeps the main agent's model without reporting a limitation, the same as omitting the field.
 
-`agent` appends the definition's body to the child's system prompt, so `task` stays free for the caller's own instructions. Explicit `tools`, `thinkingLevel`, and `model` arguments always override the definition's defaults. An unknown name throws before the job is queued.
+`agent` appends the definition's body to the child's system prompt, so `task` stays free for the caller's own instructions. Explicit `tools` and `thinkingLevel` arguments override the definition's defaults independently of `useCurrentModel`. An unknown name throws before the job is queued.
 
 The `agent` parameter description lists only the definitions in `~/.pi/agent/agents/`. A name that exists only in a fallback directory still resolves, which is how a skill names an agent the session never advertised.
 
-The child inherits the main agent's effective provider and model at spawn time, unless the agent definition names a `model` that resolves to a usable one. An alias that cannot be resolved falls back to the inherited model and is reported as a job limitation.
+With `useCurrentModel: true`, the child inherits the main session's effective provider and model at spawn time without resolving the agent's `model`. Otherwise, a usable agent model takes precedence. An alias that cannot be resolved falls back to the inherited model and is reported as a job limitation.
 
 Every job delivers its completion with a turn trigger: while the main agent is streaming, including blocked inside `subagent_wait`, it arrives as a steering message inside the running turn, and at an idle session it starts a new turn so no result is left uncollected.
 

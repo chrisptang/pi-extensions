@@ -45,6 +45,7 @@ Treat `edit` and `write` as explicit workspace mutation capabilities.
 The runtime adds Pi core `codemode` by default; scripts can call only the selected work tools. Set `codemode: false` in `~/.pi/agent/subagents.json` to use those lists directly. No `subagent_*` tool reaches a child, so it cannot spawn, cancel, inspect, or message anything.
 
 The child inherits the main agent's effective provider and model at spawn time, unless a named agent definition resolves its own model.
+If the user wants the current model, pass `useCurrentModel: true` to `subagent_spawn` to skip the agent's model for this job.
 
 Spawn rejects model providers registered only by a parent extension and process-local runtime API keys.
 
