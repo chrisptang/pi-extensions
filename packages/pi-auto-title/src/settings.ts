@@ -22,7 +22,7 @@ export interface AutoTitleSettings {
 export const DEFAULT_AUTO_TITLE_SETTINGS: AutoTitleSettings = {
 	enabled: true,
 	model: "haiku",
-	triggerTurn: 2,
+	triggerTurn: 1,
 	refreshInterval: DEFAULT_REFRESH_INTERVAL,
 	maxTitleLength: 40,
 	fallbackToCurrentModel: true,

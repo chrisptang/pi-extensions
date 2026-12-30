@@ -1,7 +1,7 @@
 {
 	"name": "@chrisptang/pi-auto-title",
 	"version": "0.1.0",
-	"description": "Pi extension that automatically names sessions using model-alias (haiku) after the second turn.",
+	"description": "Name Pi sessions after the first user turn and review automatic titles as the task evolves.",
 	"type": "module",
 	"license": "MIT",
 	"private": false,

@@ -168,16 +168,19 @@ export default function autoTitle(pi: ExtensionAPI): void {
 				model,
 				completer: ctx.modelRegistry,
 				conversationContext: contextText,
+				currentTitle: currentName,
 				systemPrompt: loadTitlePrompt(ctx),
 				maxLength: settings.maxTitleLength,
 				signal: controller.signal,
 			});
 
-			if (title && !controller.signal.aborted && !state.manualName) {
-				// Initial naming only sets if unnamed; recalibration replaces an existing auto-generated title.
-				if (shouldRefreshTrigger || !pi.getSessionName()?.trim()) {
-					applyAutoTitle(title, userTurns);
-				}
+			if (!title || controller.signal.aborted || state.manualName) return;
+			if (pi.getSessionName()?.trim() !== currentName) return;
+			if (title === currentName) {
+				// Remember the check across reloads without emitting a redundant rename.
+				pi.appendEntry(AUTO_TITLE_ENTRY_TYPE, { name: title, turn: userTurns });
+			} else {
+				applyAutoTitle(title, userTurns);
 			}
 		} catch {
 			// Silent on background naming failures

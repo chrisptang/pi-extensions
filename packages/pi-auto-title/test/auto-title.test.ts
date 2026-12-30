@@ -19,7 +19,7 @@ function emit(
 	return Promise.all(handlers.map((handler) => handler(eventData, ctx)));
 }
 
-test("auto-title triggers on turn 2 agent_settled and sets session name silently", async () => {
+test("auto-title triggers on turn 1 agent_settled and sets session name silently", async () => {
 	const mock = createMockPi();
 	autoTitle(mock.pi);
 
@@ -98,10 +98,11 @@ test("auto-title triggers on turn 2 agent_settled and sets session name silently
 			message: { role: "assistant", content: "Sure, what changes do you need?" },
 		} as unknown as SessionEntry,
 	);
-	emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
-	await Promise.resolve();
-	assert.equal(mock.rawPi.getSessionName(), undefined);
-	assert.equal(completeCalledWith, null);
+	await emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
+	assert.ok(completeCalledWith);
+	assert.equal(mock.rawPi.getSessionName(), "Database Pool Refactor");
+	assert.equal(mockContext.notifications.length, 0);
+	completeCalledWith = null;
 
 	// 3. Turn 2
 	emit(mock, "agent_start", { type: "agent_start" }, mockContext.ctx);
@@ -121,104 +122,22 @@ test("auto-title triggers on turn 2 agent_settled and sets session name silently
 			message: { role: "assistant", content: "I will add the pool configuration." },
 		} as unknown as SessionEntry,
 	);
-	emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
-
-	// Wait for background Promise in agent_settled
-	await new Promise((resolve) => setTimeout(resolve, 50));
-
-	assert.ok(completeCalledWith);
-	assert.equal(mock.rawPi.getSessionName(), "Database Pool Refactor");
-	// Silent: no notification toast shown during background auto-titling
-	assert.equal(mockContext.notifications.length, 0);
-
-	// 4. Turn 3 should NOT trigger again
-	completeCalledWith = null;
-	emit(mock, "agent_start", { type: "agent_start" }, mockContext.ctx);
-	emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
-	await new Promise((resolve) => setTimeout(resolve, 50));
+	await emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
 	assert.equal(completeCalledWith, null);
 });
 
 test("auto-title counts real user turns, not agent runs", async () => {
-	const mock = createMockPi();
-	autoTitle(mock.pi);
+	const fixture = createRefreshFixture();
+	await fixture.emit("session_start", { type: "session_start", reason: "new" });
+	for (let run = 0; run < 2; run++) {
+		await fixture.emit("agent_start");
+		await fixture.emit("agent_settled");
+	}
+	assert.equal(fixture.complete.mock.calls.length, 0);
 
-	const entries: SessionEntry[] = [
-		{
-			type: "message",
-			id: "m1",
-			parentId: null,
-			timestamp: "2026-10-01T00:00:01Z",
-			message: { role: "user", content: "Implement gray rollout" },
-		} as unknown as SessionEntry,
-		{
-			type: "message",
-			id: "m2",
-			parentId: "m1",
-			timestamp: "2026-10-01T00:00:02Z",
-			message: { role: "assistant", content: "Working on it." },
-		} as unknown as SessionEntry,
-	];
-
-	let completeCalled = false;
-	const mockModel = { provider: "anthropic", id: "haiku" } as unknown as Model<Api>;
-	const mockRegistry = {
-		find: () => mockModel,
-		hasConfiguredAuth: () => true,
-		getAvailable: () => [mockModel],
-		complete: async () => {
-			completeCalled = true;
-			return { role: "assistant", content: [{ type: "text", text: "Gray Rollout" }] };
-		},
-	};
-
-	const mockContext = createMockContext({
-		model: mockModel,
-		sessionManager: {
-			getSessionId: () => "sess-overshoot",
-			getSessionName: () => mock.rawPi.getSessionName(),
-			getBranch: () => entries,
-			getEntries: () => entries,
-		} as unknown as ExtensionCommandContext["sessionManager"],
-		modelRegistry: mockRegistry as unknown as ExtensionCommandContext["modelRegistry"],
-	});
-
-	emit(mock, "session_start", { type: "session_start", reason: "new" }, mockContext.ctx);
-
-	// Injected turns (e.g. subagent completions) start agent runs but are not
-	// user turns; several of them must not satisfy or overshoot the trigger.
-	emit(mock, "agent_start", { type: "agent_start" }, mockContext.ctx);
-	emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
-	emit(mock, "agent_start", { type: "agent_start" }, mockContext.ctx);
-	emit(mock, "agent_start", { type: "agent_start" }, mockContext.ctx);
-	emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
-	await new Promise((resolve) => setTimeout(resolve, 50));
-	assert.equal(completeCalled, false);
-
-	// The second real user turn triggers titling at its settle.
-	entries.push(
-		{
-			type: "message",
-			id: "m3",
-			parentId: "m2",
-			timestamp: "2026-10-01T00:00:03Z",
-			message: { role: "user", content: "Also verify the contract" },
-		} as unknown as SessionEntry,
-		{
-			type: "message",
-			id: "m4",
-			parentId: "m3",
-			timestamp: "2026-10-01T00:00:04Z",
-			message: { role: "assistant", content: "Done." },
-		} as unknown as SessionEntry,
-	);
-	emit(mock, "agent_start", { type: "agent_start" }, mockContext.ctx);
-	emit(mock, "agent_settled", { type: "agent_settled" }, mockContext.ctx);
-
-	await new Promise((resolve) => setTimeout(resolve, 50));
-
-	assert.equal(completeCalled, true);
-	assert.equal(mock.rawPi.getSessionName(), "Gray Rollout");
+	fixture.addTurn(1);
+	await fixture.emit("agent_settled");
+	assert.equal(fixture.complete.mock.calls.length, 1);
 });
 
 test("auto-title does not overwrite an existing session name", async () => {
@@ -397,7 +316,7 @@ test.each(
 				"Auto-Title Status:",
 				`  • Current title: ${name ?? "(none)"}`,
 				"  • Configured model: haiku",
-				"  • Trigger turn: 2 (Current user turns: 1)",
+				"  • Trigger turn: 1 (Current user turns: 1)",
 				"  • Refresh interval: 5 turns",
 				"  • Enabled: true",
 				"",
@@ -799,7 +718,7 @@ test("auto-title recalibrates at default multiples of 5 without duplicating inje
 	await fixture.emit("session_start", { type: "session_start", reason: "new" });
 
 	const expectedCallsAtTurn = new Map<number, number>([
-		[1, 0],
+		[1, 1],
 		[2, 1],
 		[3, 1],
 		[4, 1],
@@ -831,6 +750,52 @@ test("auto-title recalibrates at default multiples of 5 without duplicating inje
 
 	assert.equal(fixture.complete.mock.calls.length, 4);
 	assert.equal(fixture.mock.rawPi.getSessionName(), "Title 4");
+});
+
+test.each(["session_start", "session_shutdown"])(
+	"first-turn generation discards a late result after %s",
+	async (event) => {
+		const pending = pendingCompletion();
+		const fixture = createRefreshFixture({ complete: pending.complete });
+		await fixture.emit("session_start");
+		fixture.addTurn(1);
+		const running = fixture.emit("agent_settled");
+		const signal = await pending.started;
+		await fixture.emit(event);
+		assert.equal(signal?.aborted, true);
+		pending.resolve();
+		await running;
+		assert.equal(fixture.mock.sessionName, undefined);
+	},
+);
+
+test("refresh keeps an accurate title verbatim across reload and can revise it later", async () => {
+	const fixture = createRefreshFixture();
+	const currentTitle = 'Fix "Redis" connection timeout';
+	fixture.complete
+		.mockResolvedValueOnce({ content: currentTitle })
+		.mockResolvedValueOnce({ content: currentTitle })
+		.mockResolvedValueOnce({ content: "Trace Redis pool exhaustion" });
+	await fixture.emit("session_start");
+	for (let turn = 1; turn <= 5; turn++) {
+		fixture.addTurn(turn);
+		await fixture.emit("agent_settled");
+	}
+	assert.equal(fixture.complete.mock.calls.length, 2);
+	const [, initial] = fixture.complete.mock.calls[0];
+	const [, refresh] = fixture.complete.mock.calls[1];
+	assert.equal(refresh.systemPrompt, initial.systemPrompt);
+	assert.doesNotMatch(String(initial.messages[0].content), /Current title/);
+	assert.ok(String(refresh.messages[0].content).includes(JSON.stringify(currentTitle)));
+	assert.match(String(refresh.messages[0].content), /verbatim/);
+	assert.equal(fixture.entries.filter((e) => e.type === "session_info").length, 1);
+
+	await fixture.emit("session_start", { type: "session_start", reason: "reload" });
+	await fixture.emit("agent_settled");
+	assert.equal(fixture.complete.mock.calls.length, 2);
+	for (let turn = 6; turn <= 10; turn++) fixture.addTurn(turn);
+	await fixture.emit("agent_settled");
+	assert.equal(fixture.mock.sessionName, "Trace Redis pool exhaustion");
 });
 
 test("auto-title handles triggerTurn equal to refreshInterval boundary (2)", async () => {

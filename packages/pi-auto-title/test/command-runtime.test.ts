@@ -124,7 +124,7 @@ test.each(["tui", "rpc", "print", "json"] as const)(
 						"Auto-Title Status:",
 						"  • Current title: Manual User Name",
 						`  • Configured model: ${faux.provider}/haiku`,
-						"  • Trigger turn: 2 (Current user turns: 1)",
+						"  • Trigger turn: 1 (Current user turns: 1)",
 						"  • Refresh interval: 5 turns",
 						"  • Enabled: false",
 						"",
